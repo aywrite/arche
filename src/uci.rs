@@ -593,6 +593,11 @@ struct Go {
     /// inside a byte (`depth 255` in check used to overflow). Held to one
     /// from below as well: a depth of zero, which a negative count reads as,
     /// would run no iteration and answer with no move.
+    ///
+    /// `mate N` asks for a mate in N moves, which is 2N-1 plies deep, and is
+    /// read as that depth. The search at that depth still prunes and reduces,
+    /// so it can miss the mate, and it then answers with the move it likes
+    /// best. Beside `depth`, the smaller of the two bounds the search.
     depth: Option<u8>,
     /// The node budget.
     nodes: Option<u64>,
@@ -606,8 +611,9 @@ struct Go {
 /// absent, a depth or a node budget leaves nothing to bound the search; a
 /// clock read as spent answers in a millisecond where the interface meant
 /// to give time.
-const GO_COUNTS: [&str; 8] = [
+const GO_COUNTS: [&str; 9] = [
     "depth",
+    "mate",
     "nodes",
     "wtime",
     "btime",
@@ -626,9 +632,16 @@ impl Go {
                 .or_refuse(keyword)
                 .map_err(|why| format!("unrecognised go {why}"))?;
         }
+        let depth = params.count("depth").read();
+        // a mate in zero or below reads as no plies, which the floor lifts to
+        // one as it does a depth of zero
+        let mate = params
+            .count("mate")
+            .read()
+            .map(|moves| moves.saturating_mul(2).saturating_sub(1));
         Ok(Go {
-            depth: params.count("depth").read().map(|depth| {
-                depth
+            depth: depth.into_iter().chain(mate).min().map(|plies| {
+                plies
                     .try_into()
                     .unwrap_or(u8::MAX)
                     .clamp(1, arche_core::MAX_PLY)
@@ -1797,6 +1810,17 @@ go depth 3
             ("go depth 0", Some(1)),
             ("go depth -1", Some(1)),
             ("go infinite", None),
+            // a mate in N moves is 2N-1 plies, read through the same rail
+            ("go mate 1", Some(1)),
+            ("go mate 3", Some(5)),
+            ("go mate 0", Some(1)),
+            ("go mate -1", Some(1)),
+            ("go mate 999", Some(arche_core::MAX_PLY)),
+            ("go mate 99999999999999999999999", Some(arche_core::MAX_PLY)),
+            // beside a depth, the smaller of the two bounds the search
+            ("go depth 3 mate 4", Some(3)),
+            ("go depth 9 mate 2", Some(3)),
+            ("go mate 2 depth 9", Some(3)),
         ] {
             assert_eq!(
                 Go::of(&Params::of(line), Color::White, DEFAULT_MOVE_OVERHEAD_MS)
@@ -1841,6 +1865,8 @@ go depth 3
             // the root deepens by one more in check, so the largest depth a
             // byte holds used to overflow it; the rail leaves room
             ("go depth 255", Some(arche_core::MAX_PLY), None, u64::MAX),
+            // a mate in two is three plies deep
+            ("go mate 2", Some(3), None, u64::MAX),
         ] {
             let asked = asked_of_engine(line);
             assert_eq!(asked.depth, depth, "{}: depth", line);
@@ -1854,6 +1880,9 @@ go depth 3
         for (line, why) in [
             ("go depth abc", "depth: abc"),
             ("go depth", "depth: no value"),
+            ("go mate abc", "mate: abc"),
+            ("go mate", "mate: no value"),
+            ("go depth 4 mate abc", "mate: abc"),
             ("go nodes 3.5", "nodes: 3.5"),
             ("go wtime abc", "wtime: abc"),
             // the other side's clock too: the line is wrong whoever moves
@@ -2338,6 +2367,7 @@ go depth 3
                 "infinite",
                 "depth",
                 "nodes",
+                "mate",
                 "hash",
                 "taint",
             ])
@@ -2767,6 +2797,21 @@ go depth 3
         assert_eq!(bestmoves[1], "bestmove 0000", "{}", said);
     }
 
+    /// On the production wiring, since an answer held for a stop only shows
+    /// with a reader attending.
+    #[test]
+    fn a_go_mate_answers_with_the_mate_and_without_a_stop() {
+        let driven = Driven::searching();
+        driven.type_line("position fen 6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1");
+        driven.type_line("go mate 1");
+        let said = driven.wait_for("bestmove");
+        assert_eq!(last_line(&said), "bestmove a1a8", "{}", said);
+        assert!(said.contains(" score mate 1 pv a1a8"), "{}", said);
+        // one ply, so the second depth was never begun
+        assert!(!said.contains("info depth 2 "), "{}", said);
+        driven.finish();
+    }
+
     #[test]
     fn a_quit_during_a_search_answers_before_it_exits() {
         // every go gets a bestmove, a quit included
@@ -2792,6 +2837,9 @@ go depth 3
         // infinite outranks anything sent beside it, as the protocol says
         assert!(holds("go infinite depth 2"));
         assert!(!holds("go depth 2"));
+        // a mate in N is a depth, so it bounds the search as one does
+        assert!(!holds("go mate 2"));
+        assert!(holds("go infinite mate 2"));
         assert!(!holds("go nodes 5000"));
         // too large to hold reads as no budget
         assert!(holds("go nodes 99999999999999999999999"));
