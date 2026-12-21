@@ -527,8 +527,9 @@ pub struct Position {
     // missed a quarter of the time.
     pieces: [u64; 6],
 
-    white: u64,
-    black: u64,
+    // indexed by `Color`, black then white, so a side is picked by index
+    // rather than by a match the predictor has to guess
+    colors: [u64; 2],
 
     // what stands on each square, written wherever a piece is placed,
     // lifted or moved. Not called a mailbox because `magic` already calls its
@@ -753,10 +754,7 @@ impl Position {
             return false;
         }
 
-        let color_mask = match self.active_color {
-            Color::Black => self.black,
-            Color::White => self.white,
-        };
+        let color_mask = self.colors[self.active_color as usize];
         if !color_mask.is_bit_set(m.from) || color_mask.is_bit_set(m.to) {
             return false;
         }
@@ -786,7 +784,7 @@ impl Position {
             return false;
         }
 
-        let all_pieces = self.black | self.white;
+        let all_pieces = self.colors[0] | self.colors[1];
         let magic = &MAGIC;
         match piece {
             Piece::Knight => attack_masks.knights[m.from as usize].is_bit_set(m.to),
@@ -942,7 +940,7 @@ impl Position {
         back: &mut Back,
     ) -> usize {
         let (color_mask, capture_mask) = self.sides(self.active_color);
-        let all_pieces = self.black | self.white;
+        let all_pieces = self.colors[0] | self.colors[1];
         let attack_masks = &ATTACK_MASKS;
         let magic = &MAGIC;
         // the king takes this filter as it stands: it answers a check by
@@ -1202,7 +1200,7 @@ impl Position {
     /// builds it. `key` is meant to equal this at all times.
     fn recompute_key(&self) -> u64 {
         let mut key = INITIAL_KEY;
-        let mut occupied = self.white | self.black;
+        let mut occupied = self.colors[1] | self.colors[0];
         while occupied != 0 {
             let index = pop_lsb(&mut occupied);
             if let Some((piece, color)) = self.get_piece_and_color_index(index) {
@@ -1226,7 +1224,7 @@ impl Position {
         let mut pawns = self.pawns();
         while pawns != 0 {
             let index = pop_lsb(&mut pawns);
-            let color = if self.white.is_bit_set(index) {
+            let color = if self.colors[1].is_bit_set(index) {
                 Color::White
             } else {
                 Color::Black
@@ -1238,7 +1236,7 @@ impl Position {
 
     /// The occupied squares, for the eval module's recompute walk.
     pub(crate) fn occupied(&self) -> u64 {
-        self.white | self.black
+        self.colors[1] | self.colors[0]
     }
 
     /// What stands on each square according to the piece boards. `squares`
@@ -1261,14 +1259,18 @@ impl Position {
     }
 
     pub fn square_attacked(&self, index: u8, color: Color) -> bool {
-        self.square_attacked_through(index, color, self.black | self.white)
+        self.square_attacked_through(index, color, self.colors[0] | self.colors[1])
     }
 
     /// Whether `color` attacks the square a king steps to from `from`, with
     /// the king taken off `from`: the step's legality, asked before it is made.
     #[inline(always)]
     fn king_step_attacked(&self, from: u8, to: u8, color: Color) -> bool {
-        self.square_attacked_through(to, color, (self.black | self.white) & !(1u64 << from))
+        self.square_attacked_through(
+            to,
+            color,
+            (self.colors[0] | self.colors[1]) & !(1u64 << from),
+        )
     }
 
     /// `square_attacked` with the sliders read through `all`.
@@ -1315,7 +1317,7 @@ impl Position {
     #[inline(always)]
     fn slider_reaches<const STRAIGHT: bool>(&self, index: u8, color: Color) -> bool {
         let (theirs, _) = self.sides(color);
-        let all = self.black | self.white;
+        let all = self.colors[0] | self.colors[1];
         let magic = &MAGIC;
         if STRAIGHT {
             magic.get_straight_move(index, all) & (self.rooks() | self.queens()) & theirs != 0
@@ -1339,8 +1341,8 @@ impl Position {
     fn steppers_onto(&self, index: u8) -> u64 {
         let attack_masks = &ATTACK_MASKS;
         let i = index as usize;
-        let pawns = ((attack_masks.white_pawns[i] & self.white)
-            | (attack_masks.black_pawns[i] & self.black))
+        let pawns = ((attack_masks.white_pawns[i] & self.colors[1])
+            | (attack_masks.black_pawns[i] & self.colors[0]))
             & self.pawns();
         pawns | (attack_masks.knights[i] & self.knights()) | (attack_masks.kings[i] & self.kings())
     }
@@ -1396,7 +1398,7 @@ impl Position {
             return 0;
         };
         let won = SEE_VALUES[victim as usize];
-        let mut occupied = self.white | self.black;
+        let mut occupied = self.colors[1] | self.colors[0];
         occupied &= !(1u64 << m.from);
         if m.en_passant {
             occupied &= !(1u64 << behind(m.to, self.active_color));
@@ -1474,7 +1476,7 @@ impl Position {
         // reads it down
         let mut gain = [const { MaybeUninit::<i32>::uninit() }; 32];
         gain[0].write(SEE_VALUES[victim as usize]);
-        let mut occupied = self.white | self.black;
+        let mut occupied = self.colors[1] | self.colors[0];
         occupied &= !(1u64 << m.from);
         if m.en_passant {
             occupied &= !(1u64 << behind(m.to, self.active_color));
@@ -1487,10 +1489,7 @@ impl Position {
         // masking by `occupied` drops the steppers that have already captured
         let steppers = self.steppers_onto(m.to);
         loop {
-            let side_mask = match side {
-                Color::White => self.white,
-                Color::Black => self.black,
-            };
+            let side_mask = self.colors[side as usize];
             let attackers = (steppers | self.sliders_onto(m.to, occupied)) & occupied & side_mask;
             let Some((bit, piece)) = self.least_valuable(attackers) else {
                 break;
@@ -1930,10 +1929,7 @@ impl Position {
     fn relocate_bare(&mut self, from: u8, to: u8, piece: Piece, color: Color) {
         let both = (1u64 << from) | (1u64 << to);
         self.pieces[piece as usize] ^= both;
-        match color {
-            Color::Black => self.black ^= both,
-            Color::White => self.white ^= both,
-        }
+        self.colors[color as usize] ^= both;
         self.squares[(from & 63) as usize] = None;
         self.squares[(to & 63) as usize] = Some(piece);
         if piece == Piece::King {
@@ -1954,10 +1950,7 @@ impl Position {
             board.clear_bit(index);
         }
         self.squares[(index & 63) as usize] = if SET { Some(piece) } else { None };
-        let side = match color {
-            Color::Black => &mut self.black,
-            Color::White => &mut self.white,
-        };
+        let side = &mut self.colors[color as usize];
         if SET {
             side.set_bit(index);
         } else {
@@ -1974,8 +1967,8 @@ impl Position {
         promote_piece: Option<PromotePiece>,
         color: Color,
     ) {
-        debug_assert!((self.black | self.white).is_bit_set(from));
-        debug_assert!(!(self.black | self.white).is_bit_set(to));
+        debug_assert!((self.colors[0] | self.colors[1]).is_bit_set(from));
+        debug_assert!(!(self.colors[0] | self.colors[1]).is_bit_set(to));
         match promote_piece {
             // a promotion is not a relocation: the material and the phase
             // both change
@@ -2048,7 +2041,7 @@ impl Position {
         // the rank check above is what keeps this on the board
         let taken = behind(index, self.active_color);
         self.pawn_can_capture_on(index, self.active_color)
-            && !(self.white | self.black).is_bit_set(index)
+            && !(self.colors[1] | self.colors[0]).is_bit_set(index)
             && self.get_piece_and_color_index(taken) == Some((Piece::Pawn, !self.active_color))
     }
 
@@ -2099,10 +2092,7 @@ impl Position {
     /// This side's pieces and the other side's, in that order.
     #[inline]
     pub(crate) fn sides(&self, color: Color) -> (u64, u64) {
-        match color {
-            Color::White => (self.white, self.black),
-            Color::Black => (self.black, self.white),
-        }
+        (self.colors[color as usize], self.colors[(!color) as usize])
     }
 
     /// Whether the side to move stands in check, read from the checkers
@@ -2115,10 +2105,7 @@ impl Position {
     /// that has not is the side zugzwang happens to: every move it has
     /// commits a pawn or the king, so the static eval is no floor there.
     pub fn has_non_pawn_material(&self) -> bool {
-        let ours = match self.active_color {
-            Color::White => self.white,
-            Color::Black => self.black,
-        };
+        let ours = self.colors[self.active_color as usize];
         ours & !(self.pawns() | self.kings()) != 0
     }
 
@@ -2146,7 +2133,7 @@ impl Position {
         }
         bishops == 0
             && knights.count_ones() == 2
-            && (knights & self.white == 0 || knights & self.black == 0)
+            && (knights & self.colors[1] == 0 || knights & self.colors[0] == 0)
     }
 
     /// The pieces checking the new side to move, asked of the board after the
@@ -2185,11 +2172,8 @@ impl Position {
             _ => {}
         }
 
-        let attacker_mask = match defender {
-            Color::White => self.black,
-            Color::Black => self.white,
-        };
-        let all = self.black | self.white;
+        let attacker_mask = self.colors[(!defender) as usize];
+        let all = self.colors[0] | self.colors[1];
         let diagonal = attack_masks.diagonal[king as usize];
         if (matches!(landed, Piece::Bishop | Piece::Queen) && diagonal.is_bit_set(to))
             || diagonal.is_bit_set(from)
@@ -2224,7 +2208,7 @@ impl Position {
         let king = self.king_index(!self.active_color);
         let attack_masks = &ATTACK_MASKS;
         let magic = &MAGIC;
-        let occupied = self.white | self.black;
+        let occupied = self.colors[1] | self.colors[0];
         let (ours, _) = self.sides(self.active_color);
         let pawns = attack_masks.pawn_attackers_of(king, self.active_color);
         let diagonal = magic.get_diagonal_move(king, occupied);
@@ -2300,12 +2284,9 @@ impl Position {
         let magic = &MAGIC;
         let from_bit = 1u64 << m.from;
         let to_bit = 1u64 << m.to;
-        let mut occupied = ((self.white | self.black) & !from_bit) | to_bit;
+        let mut occupied = ((self.colors[1] | self.colors[0]) & !from_bit) | to_bit;
 
-        let ours = match self.active_color {
-            Color::White => self.white,
-            Color::Black => self.black,
-        };
+        let ours = self.colors[self.active_color as usize];
         // our sliders as the move leaves them
         let mut diagonal = (self.bishops() | self.queens()) & ours & !from_bit;
         let mut straight = (self.rooks() | self.queens()) & ours & !from_bit;
@@ -2368,7 +2349,7 @@ impl Position {
         let king = self.king_index(self.active_color);
         let (theirs, _) = self.sides(!self.active_color);
         // a king cannot give check, so there is no king term
-        self.attackers_to(king, self.black | self.white) & theirs & !self.kings()
+        self.attackers_to(king, self.colors[0] | self.colors[1]) & theirs & !self.kings()
     }
 
     /// Drop the moves that cannot answer the check the side to move stands
@@ -2428,8 +2409,8 @@ impl Position {
     /// evaluation's accumulator following it on.
     #[inline]
     fn set_piece_index(&mut self, index: u8, piece: Piece, color: Color) {
-        debug_assert!(!self.black.is_bit_set(index));
-        debug_assert!(!self.white.is_bit_set(index));
+        debug_assert!(!self.colors[0].is_bit_set(index));
+        debug_assert!(!self.colors[1].is_bit_set(index));
         self.move_accumulators::<true>(index, piece, color);
     }
 
@@ -2459,7 +2440,7 @@ impl Position {
     /// Take a piece off a square, undoing everything `set_piece_index` did.
     #[inline]
     fn clear_piece_index(&mut self, index: u8, piece: Piece, color: Color) {
-        debug_assert!((self.black | self.white).is_bit_set(index));
+        debug_assert!((self.colors[0] | self.colors[1]).is_bit_set(index));
         self.move_accumulators::<false>(index, piece, color);
     }
 
@@ -2507,9 +2488,9 @@ impl Position {
         } else {
             return None;
         };
-        let color = if (self.black & mask) > 0 {
+        let color = if (self.colors[0] & mask) > 0 {
             Color::Black
-        } else if (self.white & mask) > 0 {
+        } else if (self.colors[1] & mask) > 0 {
             Color::White
         } else {
             return None;
@@ -2530,8 +2511,8 @@ impl Position {
         let mut black_value = 0;
         for (piece, board) in Piece::PIECES.into_iter().zip(self.pieces) {
             let value = eval::material(piece);
-            white_value += (board & self.white).count_ones() * value;
-            black_value += (board & self.black).count_ones() * value;
+            white_value += (board & self.colors[1]).count_ones() * value;
+            black_value += (board & self.colors[0]).count_ones() * value;
         }
         (white_value, black_value)
     }
@@ -2626,8 +2607,7 @@ impl Board {
         let mut ply = move_number * 2;
         let mut board = Position {
             pieces: [0; 6],
-            white: 0,
-            black: 0,
+            colors: [0, 0],
             squares: [None; 64],
 
             active_color: Color::from_char(active_color_token)
@@ -2686,10 +2666,7 @@ impl Board {
         // the side which just moved being out of check is what stops the
         // search replying by taking the king
         for color in [Color::White, Color::Black] {
-            let mask = match color {
-                Color::White => board.white,
-                Color::Black => board.black,
-            };
+            let mask = board.colors[color as usize];
             if (board.kings() & mask).count_ones() != 1 {
                 return Err(format!(
                     "Error parsing FEN: expected exactly one {:?} king",
@@ -3667,17 +3644,18 @@ mod in_step {
                 prop_assert_eq!(a & b, 0u64, "a square holds two piece types");
             }
         }
-        prop_assert_eq!(board.white & board.black, 0u64, "a square is both colours");
         prop_assert_eq!(
-            board.white | board.black,
+            board.colors[1] & board.colors[0],
+            0u64,
+            "a square is both colours"
+        );
+        prop_assert_eq!(
+            board.colors[1] | board.colors[0],
             pieces.iter().fold(0u64, |all, bb| all | bb),
             "the colour boards and the piece boards disagree"
         );
         for color in [Color::White, Color::Black] {
-            let mask = match color {
-                Color::White => board.white,
-                Color::Black => board.black,
-            };
+            let mask = board.colors[color as usize];
             prop_assert_eq!(
                 (board.kings() & mask).count_ones(),
                 1,
@@ -4802,7 +4780,7 @@ mod see {
         let board = Board::from_fen(fen).unwrap();
         let e4 = play_named(&board, "f4e4").to;
         let mut joining = 0;
-        let mut occupied = board.white | board.black;
+        let mut occupied = board.colors[1] | board.colors[0];
         // the pieces that bear on the square once those ahead of them leave
         while board.attackers_to(e4, occupied) != 0 {
             let piece = board.attackers_to(e4, occupied);
@@ -4827,10 +4805,7 @@ mod see {
     /// of attacker, where `see` commits to the least valuable: agreement
     /// says the commitment loses nothing.
     fn exhaustive(board: &Board, target: u8, occupied: u64, on_square: Piece, side: Color) -> i32 {
-        let side_mask = match side {
-            Color::White => board.white,
-            Color::Black => board.black,
-        };
+        let side_mask = board.colors[side as usize];
         let mut set = board.attackers_to(target, occupied) & side_mask;
         let mut best = 0;
         while set != 0 {
@@ -4853,7 +4828,7 @@ mod see {
     /// `see`'s setup verbatim, handing the first exchange to `exhaustive`.
     fn exhaustive_see(board: &Board, m: &Play) -> i32 {
         let victim = m.capture.expect("only captures are priced");
-        let mut occupied = (board.white | board.black) & !(1u64 << m.from);
+        let mut occupied = (board.colors[1] | board.colors[0]) & !(1u64 << m.from);
         if m.en_passant {
             occupied &= !(1u64 << behind(m.to, board.active_color));
         }
