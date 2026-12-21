@@ -543,6 +543,10 @@ pub struct SearchConfig {
     /// the static evaluation stands a margin under beta. Rides on
     /// `late_move_reductions`.
     pub late_move_pruning: bool,
+    /// Whether a late capture the swap prices as losing is scouted
+    /// shallower as a late quiet is, by the table's amount alone. Rides on
+    /// `late_move_reductions`.
+    pub losing_capture_reductions: bool,
     /// Whether a quiet move at depths one to three is dropped when the
     /// static evaluation plus a margin a ply cannot reach alpha.
     pub quiet_futility: bool,
@@ -687,7 +691,7 @@ impl SearchConfig {
     ///
     /// `taint` is not among them: it is a policy with four values rather
     /// than a switch, and `residuals` already takes it.
-    pub const SWITCHES: [(&'static str, TurnOff); 15] = [
+    pub const SWITCHES: [(&'static str, TurnOff); 16] = [
         ("reverse_futility", |config| config.reverse_futility = false),
         ("null_move", |config| config.null_move = false),
         ("adaptive_null_move", |config| {
@@ -701,6 +705,9 @@ impl SearchConfig {
         ("deep_reductions", |config| config.deep_reductions = false),
         ("late_move_pruning", |config| {
             config.late_move_pruning = false
+        }),
+        ("losing_capture_reductions", |config| {
+            config.losing_capture_reductions = false
         }),
         ("quiet_futility", |config| config.quiet_futility = false),
         ("late_move_count", |config| config.late_move_count = false),
@@ -743,6 +750,7 @@ impl SearchConfig {
             late_move_reductions: false,
             deep_reductions: false,
             late_move_pruning: false,
+            losing_capture_reductions: false,
             quiet_futility: false,
             late_move_count: false,
             reduction_table: false,
@@ -799,6 +807,7 @@ impl Default for SearchConfig {
             late_move_reductions: true,
             deep_reductions: true,
             late_move_pruning: true,
+            losing_capture_reductions: true,
             quiet_futility: true,
             late_move_count: true,
             reduction_table: true,
@@ -921,6 +930,7 @@ mod switches {
             ("null_move", "adaptive_null_move"),
             ("late_move_reductions", "deep_reductions"),
             ("late_move_reductions", "late_move_pruning"),
+            ("late_move_reductions", "losing_capture_reductions"),
             ("late_move_reductions", "reduction_table"),
         ] {
             assert_ne!(nodes(one(inner).config()), default, "{inner} did nothing");
@@ -2448,9 +2458,12 @@ impl AlphaBeta {
                 let reduction = *reduction;
                 // the scout `forced_scout` and `ledger_event` read is staged
                 // whenever either is armed (`stage_scout`), so a scout here
-                // has neither to tell
+                // has neither to tell, or is a losing capture's, which
+                // neither reads
                 debug_assert!(
-                    reduction == 0 || (self.forced.is_none() && self.ledger.is_none()),
+                    reduction == 0
+                        || m.capture.is_some()
+                        || (self.forced.is_none() && self.ledger.is_none()),
                     "an instrument's scout was not staged"
                 );
                 match self.child_search(
@@ -2878,10 +2891,11 @@ impl AlphaBeta {
     /// What the node does with the move at hand. The shallow rules are
     /// asked first, since they are the cheaper question and reach depths
     /// the reduction does not. The reduction's gate is asked of a quiet
-    /// move alone, since a capture or a promotion is never reduced, and
-    /// only where the node admits one. A move passed over is never made, so
-    /// whether it was legal is never learned and nothing is taught about
-    /// it. The ledger's staged half travels to the scout as a parameter,
+    /// move or a losing capture alone, since no other capture and no
+    /// promotion is reduced, and only where the node admits one. `losing`
+    /// is whether the move stands in the order's losing capture band. A
+    /// move passed over is never made, so whether it was legal is never
+    /// learned and nothing is taught about it. The ledger's staged half travels to the scout as a parameter,
     /// so the reduced moves inside it cannot mistake it for their own. The
     /// first move the node searches is no late move, and the loop asks
     /// none of this of it.
@@ -2892,6 +2906,7 @@ impl AlphaBeta {
         rules: &mut late_move::Rules,
         moves: &[Play],
         m: &Play,
+        losing: bool,
     ) -> Decision {
         debug_assert!(node.answer.searched > 0, "the first move is no late move");
         if rules.skips(&self.deciding(), node, m) {
@@ -2901,7 +2916,7 @@ impl AlphaBeta {
             self.record_skip(node, rules, moves, m);
             return Decision::Skip;
         }
-        if !rules.reduces(node, m) {
+        if !rules.reduces(node, m, losing) {
             return Decision::UNREDUCED;
         }
         match late_move::decide_admitted(&self.deciding(), node, rules, m) {
@@ -3018,7 +3033,9 @@ impl AlphaBeta {
     }
 
     /// The ledger's half of a reduced scout, staged at the node, or none
-    /// when the move is not reduced or no ledger is armed.
+    /// when the move is not reduced or no ledger is armed. A losing capture
+    /// is not staged: the ledger's columns and the policies fitted on them
+    /// describe quiet moves, so neither instrument sees its scout.
     #[inline(always)]
     fn stage_scout(
         &mut self,
@@ -3028,7 +3045,8 @@ impl AlphaBeta {
         m: &Play,
         reduction: u8,
     ) -> Option<reduction::Staged> {
-        if reduction > 0 && (self.ledger.is_some() || self.forced.is_some()) {
+        if reduction > 0 && m.capture.is_none() && (self.ledger.is_some() || self.forced.is_some())
+        {
             Some(self.staged_reduction(m, node, rules, moves))
         } else {
             None
@@ -3220,7 +3238,9 @@ impl AlphaBeta {
                 if Some(*m) == excluded {
                     continue;
                 }
-                let decision = self.late_move_decision(&node, &mut rules, moves, m);
+                // the losing captures end the list, behind the quiet run
+                let losing = i >= len - quiets.losing;
+                let decision = self.late_move_decision(&node, &mut rules, moves, m, losing);
                 if let Decision::Skip = decision {
                     continue;
                 }
