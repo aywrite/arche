@@ -1301,11 +1301,7 @@ impl Position {
             }
         }
 
-        if (attack_masks.kings[index as usize] & self.kings() & color_mask) > 0 {
-            return true;
-        }
-
-        false
+        (attack_masks.kings[index as usize] & self.kings() & color_mask) > 0
     }
 
     /// Whether a rook line (`STRAIGHT`) or a bishop line of `color`'s reaches
