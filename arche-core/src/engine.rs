@@ -3,6 +3,9 @@
 
 use crate::board::{Board, MOVE_LIST_INLINE, MoveList, Unplayable};
 use crate::census;
+
+/// scratch: ask a full width child's table probe before making the move
+const TABLE_FIRST: bool = true;
 use crate::effort;
 use crate::eval;
 use crate::forced;
@@ -2416,8 +2419,28 @@ impl AlphaBeta {
             self.ordering
                 .played(&self.board, m, self.board.line_ply, depth);
         }
+        if TABLE_FIRST {
+            if let Some(value) = self.table_first(m, alpha, beta, depth, decision)? {
+                return Ok(Some(value));
+            }
+        }
+        #[cfg(debug_assertions)]
+        let peeked = self.board.peek(m).map(|peek| crate::board::Peek {
+            in_check: self.board.gives_check(m),
+            ..peek
+        });
         if !self.board.make_move(m) {
+            #[cfg(debug_assertions)]
+            debug_assert!(peeked.is_none(), "peek passed an illegal {m}");
             return Ok(None);
+        }
+        #[cfg(debug_assertions)]
+        if let Some(peeked) = peeked {
+            debug_assert_eq!(
+                peeked,
+                self.board.peeked(),
+                "peek disagrees with the make of {m}"
+            );
         }
         // the first search `windowed` would ask, asked here. At a zero
         // window with no reduction it is the only one, and the rest of the
@@ -2467,6 +2490,99 @@ impl AlphaBeta {
         };
         self.board.undo_move();
         Ok(Some(result?))
+    }
+
+    /// The child's entry asked on the parent, up to its table probe, and the
+    /// move's whole answer where that probe cuts and nothing would be
+    /// searched after it. None sends the move to the make as before, and the
+    /// child then asks the same questions again and gets the same answers,
+    /// so the tree is the one searched without this.
+    ///
+    /// Only the first search `search_child` asks is taken, and only at a
+    /// child `alpha_beta` would enter (not a leaf), with the move one `peek`
+    /// can describe. The child's entry is `alpha_beta`'s: the poll, the
+    /// selective depth and the node count, the draw rules and the rail, mate
+    /// distance, the check extension and then the probe.
+    #[inline(always)]
+    fn table_first(
+        &mut self,
+        m: &Play,
+        alpha: Score,
+        beta: Score,
+        depth: u8,
+        decision: &Decision,
+    ) -> Result<Option<Value>, Aborted> {
+        // only a reduced scout: elsewhere too few children are cut for the
+        // peek to pay for itself
+        let (child_alpha, child_beta, child_depth, reduction) = match decision {
+            Decision::Search {
+                reduction,
+                staged: None,
+            } if *reduction > 0 => (-alpha - 1, -alpha, depth - 1 - *reduction, *reduction),
+            _ => return Ok(None),
+        };
+        // a child at depth zero is a leaf unless the move checks, and a
+        // leaf asks no probe before its stand pat
+        if child_depth == 0 {
+            return Ok(None);
+        }
+        let Some(peek) = self.board.peek(m) else {
+            return Ok(None);
+        };
+        let line_ply = self.board.line_ply + 1;
+        if peek.fifty_move_rule >= 100
+            || line_ply >= MAX_PLY as usize
+            || self.board.child_repeats(&peek)
+        {
+            return Ok(None);
+        }
+        let (probe_alpha, probe_beta) =
+            match mate_distance_window(child_alpha, child_beta, line_ply) {
+                MateDistanceWindow::Open { alpha, beta } => (alpha, beta),
+                MateDistanceWindow::Closed(_) => return Ok(None),
+            };
+        let probe_at = |table: &TranspositionTable, depth: u8| {
+            table
+                .probe_key(
+                    peek.key,
+                    line_ply,
+                    peek.near_expiry(),
+                    probe_alpha,
+                    probe_beta,
+                    depth,
+                    self.config.taint.refuses_tainted_cutoffs(),
+                    self.config.taint.guards_rule50(),
+                )
+                .0
+        };
+        // probed first at the depth without the check extension. The
+        // extension only raises the depth an entry must reach, so a probe
+        // that does not cut here would not cut there, and the check is asked
+        // only of a move whose child would be cut
+        let mut probe = probe_at(&self.transpositions, child_depth);
+        if !matches!(probe, Probe::Cut(_)) {
+            return Ok(None);
+        }
+        if self.board.gives_check(m) {
+            probe = probe_at(&self.transpositions, child_depth + 1);
+        }
+        let Probe::Cut(child_value) = probe else {
+            return Ok(None);
+        };
+        let value = -child_value;
+        // a probe or proof would follow, on the child as made
+        if matches!(decision, Decision::Search { .. })
+            && value.score > alpha
+            && (reduction > 0 || alpha + 1 < beta)
+        {
+            return Ok(None);
+        }
+        // the child's entry, kept in step with `alpha_beta`'s
+        self.poll_deadline()?;
+        self.selective_depth = self.selective_depth.max(line_ply as u8);
+        self.nodes += 1;
+        self.ghi.count_probe(probe);
+        Ok(Some(value))
     }
 
     /// What `windowed` asks after its first search rose above alpha at a

@@ -729,7 +729,7 @@ impl Position {
     /// transposition cutoff, as Stockfish does in its main search, and here
     /// in quiescence besides.
     pub fn fifty_move_near_expiry(&self) -> bool {
-        self.fifty_move_rule >= 96
+        self.fifty_move_rule >= NEAR_EXPIRY
     }
 
     /// Whether this move is one `generate_moves` would produce here.
@@ -1528,7 +1528,134 @@ impl Position {
     }
 }
 
+/// The fifty move count from which the rule50 taint policy refuses every
+/// transposition cutoff: four plies short of expiry.
+const NEAR_EXPIRY: usize = 96;
+
+/// What a move's child would hold that its entry reads before the
+/// transposition table, worked out on the parent without making the move.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Peek {
+    pub(crate) key: u64,
+    pub(crate) fifty_move_rule: usize,
+    pub(crate) plies_since_pass: u8,
+    /// Left false by `peek`, which does not ask: `gives_check` is dear,
+    /// and the caller asks it only where the answer matters.
+    pub(crate) in_check: bool,
+}
+
+impl Peek {
+    /// `fifty_move_near_expiry` of the child.
+    pub(crate) fn near_expiry(&self) -> bool {
+        self.fifty_move_rule >= NEAR_EXPIRY
+    }
+}
+
+impl Position {
+    /// The child of `play` as far as its key and its counters, for a legal quiet or capture by a piece other than
+    /// the king, out of check. None where the move is outside that (a king
+    /// move, castle, en passant, promotion, or a parent in check) or would
+    /// expose its own king: the caller then makes the move as before.
+    #[inline]
+    pub(crate) fn peek(&self, play: &Play) -> Option<Peek> {
+        if self.checkers != 0 || play.castle || play.en_passant || play.promote.is_some() {
+            return None;
+        }
+        let mover = self.active_color;
+        let piece = self.get_piece_index(play.from)?;
+        if piece == Piece::King {
+            return None;
+        }
+        // legality: out of check, only a line through the king that the
+        // vacated square sat on can open, as in `play_in_place`
+        let king = self.king_index(mover);
+        let attack_masks = &ATTACK_MASKS;
+        let from_bit = 1u64 << play.from;
+        let to_bit = 1u64 << play.to;
+        let (_, theirs) = self.sides(mover);
+        let theirs = theirs & !to_bit;
+        let after = ((self.white | self.black) & !from_bit) | to_bit;
+        let magic = &MAGIC;
+        if attack_masks.straight[king as usize] & from_bit != 0 {
+            if magic.get_straight_move(king, after) & (self.rooks() | self.queens()) & theirs != 0 {
+                return None;
+            }
+        } else if attack_masks.diagonal[king as usize] & from_bit != 0
+            && magic.get_diagonal_move(king, after) & (self.bishops() | self.queens()) & theirs != 0
+        {
+            return None;
+        }
+
+        let mut key = self.key ^ ZOBRIST.side;
+        let bits = self.castle.bits()
+            & CASTLE_LEAVING[play.from as usize]
+            & CASTLE_LANDING[play.to as usize];
+        if bits != self.castle.bits() {
+            key ^= ZOBRIST.castle_key(self.castle)
+                ^ ZOBRIST.castle_key(CastlePermissions::from_bits(bits));
+        }
+        if let Some(en_passant) = self.en_passant {
+            key ^= ZOBRIST.en_passant_key(en_passant.as_index());
+        }
+        let mut fifty_move_rule = self.fifty_move_rule + 1;
+        if piece == Piece::Pawn {
+            fifty_move_rule = 0;
+            if (play.from as isize - play.to as isize).abs() == 16 {
+                let passed = behind(play.to, mover);
+                if self.pawn_can_capture_on(passed, !mover) {
+                    key ^= ZOBRIST.en_passant_key(passed);
+                }
+            }
+        }
+        if let Some(capture) = play.capture {
+            fifty_move_rule = 0;
+            key ^= eval::row(play.to, capture, !mover).key;
+        }
+        key ^= eval::row(play.from, piece, mover).key ^ eval::row(play.to, piece, mover).key;
+        Some(Peek {
+            key,
+            fifty_move_rule,
+            plies_since_pass: self.plies_since_pass.saturating_add(1),
+            in_check: false,
+        })
+    }
+}
+
 impl Board {
+    /// Whether the child `peek` describes would be a repetition:
+    /// `has_repeated` asked of it from here, where the parent's key is the
+    /// one the make would have written at this ply.
+    #[inline]
+    pub(crate) fn child_repeats(&self, peek: &Peek) -> bool {
+        let ply = self.ply + 1;
+        let window = peek
+            .fifty_move_rule
+            .min(ply)
+            .min(peek.plies_since_pass as usize)
+            .min(HISTORY_PLIES - 1);
+        let mut back = 2;
+        while back <= window {
+            // at most the parent's parent, which the ring already holds
+            if self.keys[history_index(ply - back)] == peek.key {
+                return true;
+            }
+            back += 2;
+        }
+        false
+    }
+
+    /// The child as `peek` saw it, read off the board after the make, for
+    /// the debug check that the two agree.
+    #[cfg(debug_assertions)]
+    pub(crate) fn peeked(&self) -> Peek {
+        Peek {
+            key: self.key,
+            fifty_move_rule: self.fifty_move_rule,
+            plies_since_pass: self.plies_since_pass,
+            in_check: self.checkers != 0,
+        }
+    }
+
     /// How many times this position has already appeared, not counting the
     /// position itself, stopping once `enough` have been found.
     ///

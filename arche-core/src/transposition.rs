@@ -1216,13 +1216,41 @@ impl TranspositionTable {
         refuse_tainted: bool,
         guard_rule50: bool,
     ) -> (Probe, Found) {
-        let (found, foreign) = self.get_audited(board.key);
+        self.probe_key(
+            board.key,
+            board.line_ply,
+            board.fifty_move_near_expiry(),
+            alpha,
+            beta,
+            depth,
+            refuse_tainted,
+            guard_rule50,
+        )
+    }
+
+    /// `probe` for a position given by its key, line ply and whether its
+    /// fifty move counter is near expiry, which is all `probe` reads of the
+    /// board: a child can be asked about before the move to it is made.
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn probe_key(
+        &self,
+        key: u64,
+        line_ply: usize,
+        near_expiry: bool,
+        alpha: Score,
+        beta: Score,
+        depth: u8,
+        refuse_tainted: bool,
+        guard_rule50: bool,
+    ) -> (Probe, Found) {
+        let (found, foreign) = self.get_audited(key);
         let Some(pv) = found else {
             return (Probe::Miss, Found(None));
         };
         let found = Found(found);
         if pv.depth >= depth {
-            let score = score_from_tt(pv.score, board.line_ply);
+            let score = score_from_tt(pv.score, line_ply);
             let cuts = match pv.bound {
                 Bound::Exact => true,
                 Bound::Upper => score <= alpha,
@@ -1230,7 +1258,7 @@ impl TranspositionTable {
                 Bound::Ordering => false,
             };
             if cuts {
-                if guard_rule50 && board.fifty_move_near_expiry() {
+                if guard_rule50 && near_expiry {
                     // near the horizon every stored score is suspect,
                     // tainted or not
                     return (Probe::Refused(pv.play), found);
