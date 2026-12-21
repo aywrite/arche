@@ -475,7 +475,7 @@ mispredicts, but the model reads branch addresses, so it moves with where the
 code lands, which the instructions do not. Twelve layouts of 961aaf2 spanned
 2.05%, and the script's second verdict calls a change within ±2.0% one a
 layout could have made. Table latency is in neither column: prefetching the
-child's bucket (ae65b8d) ran 2.5% more instructions and 4.4% more mispredicts
+child's bucket (8b879a8) ran 2.5% more instructions and 4.4% more mispredicts
 on the bench and measured 9.1% faster.
 
 Each pull request's count is read against its own base, so changes too small
