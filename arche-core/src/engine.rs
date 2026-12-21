@@ -2205,6 +2205,8 @@ impl AlphaBeta {
                     }
                 }
             }
+            // as `search_child` does
+            self.transpositions.prefetch(self.board.key_after_guess(m));
             if self.board.make_move(m) {
                 // undo before an abort can propagate
                 let result = self.quiescence(-beta, -answer.alpha);
@@ -2345,6 +2347,8 @@ impl AlphaBeta {
         if pass && eval >= beta {
             let reduction = null_move_reduction(self.config, depth, eval - beta);
             self.ordering.passed(self.board.line_ply);
+            // no prefetch: a pass copies the position and moves nothing, so
+            // there is little of a make for the bucket to travel under
             self.board.make_null_move();
             let result = self.child_search(
                 -beta,
@@ -2416,6 +2420,10 @@ impl AlphaBeta {
             self.ordering
                 .played(&self.board, m, self.board.line_ply, depth);
         }
+        // the child's bucket is asked for before the make, so the make and
+        // the child's entry run while it travels. After the make there is
+        // no latency left to hide (ROADMAP.md has that measurement)
+        self.transpositions.prefetch(self.board.key_after_guess(m));
         if !self.board.make_move(m) {
             return Ok(None);
         }

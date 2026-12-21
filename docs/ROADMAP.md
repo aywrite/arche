@@ -149,26 +149,27 @@ worth doing.
   whose king or rook is not standing on its square is dropped, and so is a square that is not
   on the rank a double push crosses, is occupied, has no pawn placed to take there, or has no
   enemy pawn behind it
-- nothing validates the twenty `unsafe` operations, thirteen in `board.rs`, four in
-  `transposition.rs` (the `madvise`, the bucket's SSE load and the two unchecked bucket
-  reads), and three blocks of SSE code in `ordering.rs`. `unsafe_op_in_unsafe_fn` is denied
-  in `arche-core/Cargo.toml`, so every one of them sits in a block carrying a `SAFETY`
-  note, and the `arche` crate forbids unsafe outright. That is the half a compiler can
-  check. The other half is Miri, which needs nightly. Each of the generator's six sites,
+- nothing validates the twenty one `unsafe` operations, thirteen in `board.rs`, five in
+  `transposition.rs` (the `madvise`, the bucket's SSE load, the two unchecked bucket reads
+  and the prefetch), and three blocks of SSE code in `ordering.rs`. `unsafe_op_in_unsafe_fn`
+  is denied in `arche-core/Cargo.toml`, so every one of them sits in a block carrying a
+  `SAFETY` note, and the `arche` crate forbids unsafe outright. That is the half a compiler
+  can check. The other half is Miri, which needs nightly. Each of the generator's six sites,
   and the static exchange gain array's `assume_init`, are ones where a slip is undefined
   behaviour rather than a wrong answer: the captures written through a cursor into the move
-  list before `set_len`, and the quiet moves written unchecked into a buffer that holds
-  only because no side has more than 63 pieces besides its king, of at most 27 quiet moves
-  each. So are the position stack's four: reading a slot, shared and mutable, that no parse
-  or make has written (a detached board cannot take a move back past the one slot it
-  writes); the copy of one slot into another, whose indices must fall inside the stack; and
-  the detached board, which writes one slot of an uninitialised board. The ordering's SSE
-  blocks are too: a load or a store past the keys, the moves or the history table reads or
-  writes memory the array does not own, and so is the table's: an index past the length
-  reads past its end, and the aligned load faults on an address that is not aligned. A slip
-  in the `madvise` is a refused call or a huge page flag on memory the table does not own,
-  not undefined behaviour. The exposure is carried knowingly until a scheduled Miri run
-  reports on it
+  list before `set_len`, and the quiet moves written unchecked into a buffer that holds only
+  because no side has more than 63 pieces besides its king, of at most 27 quiet moves each.
+  So are the position stack's four: reading a slot, shared and mutable, that no parse or
+  make has written (a detached board cannot take a move back past the one slot it writes);
+  the copy of one slot into another, whose indices must fall inside the stack; and the
+  detached board, which writes one slot of an uninitialised board. The ordering's SSE blocks
+  are too: a load or a store past the keys, the moves or the history table reads or writes
+  memory the array does not own, and so is the table's: an index past the length reads past
+  its end, and the aligned load faults on an address that is not aligned. A slip in the
+  `madvise` is a refused call or a huge page flag on memory the table does not own, not
+  undefined behaviour, and a slip in the prefetch fetches the wrong line, since the
+  instruction faults on no address. The exposure is carried knowingly until a scheduled Miri
+  run reports on it
 - a bench tree size measured before mate distance pruning cannot be read against one
   measured after it. `bratko kopec 1` and `wac 4` are both forced mates, proved at depth
   five, and without the pruning every iteration after that proved them again over a tree
@@ -447,7 +448,12 @@ of these again without saying what is different this time.
   recursive call and the child probes the table almost first, so there is no
   latency to hide and all that is added is an index multiply on every made
   move. Inside `make_move`, after the key is finalised, is the only placement
-  that could pay, and it needs the key folded up front first.
+  that could pay, and it needs the key folded up front first. A third
+  placement landed later: before the make, under a guess at the child's key
+  read off the squares, which is wrong for the few moves that change more
+  than their two squares. The whole make and the child's entry then run while
+  the bucket travels, and the bench read +9.1% over forty rounds of shuffled
+  layouts at its 16MB table, and +6.3% over fifteen at 256MB.
 - Picking the next best move on demand inside the tree instead of sorting the
   whole list, so a node that cuts off early never orders the moves it never
   reaches. Node counts identical, 8.6% slower in nps between medians over five

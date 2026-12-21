@@ -203,8 +203,10 @@ jobs:
             echo "The instructions each side's bench executed, counted under"
             echo "cachegrind. The count repeats to within a few hundred"
             echo "instructions, so a small change here is a real one, but it"
-            echo "prices instructions only: cache misses, mispredicted branches"
-            echo "and where the code lands are the speed's to show."
+            echo "prices instructions only: cache misses and where the code"
+            echo "lands are the speed's to show. The mispredicts beside it are"
+            echo "cachegrind's model of a branch predictor, counted on one link"
+            echo "a side, and a layout alone moves them by up to about 2%."
             echo
             echo '```'
             if [ "$COUNTED" = success ]; then

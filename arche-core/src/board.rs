@@ -1625,6 +1625,36 @@ impl Board {
         king_can_move || self.has_legal_move()
     }
 
+    /// A guess at the key the position has after `play`, from the squares
+    /// alone and before anything is copied, for fetching the child's table
+    /// bucket while the move is made (`TranspositionTable::prefetch`).
+    /// Nothing may read it as the key.
+    ///
+    /// It is the key exactly for a move that takes or leaves a piece on its
+    /// two squares and changes nothing else. It is wrong for a castle, a
+    /// promotion, an en passant capture, a move that changes the castle
+    /// rights and a double push a pawn can answer, which together are few
+    /// enough that pricing them here would cost more than the buckets they
+    /// miss. An en passant square standing before the move is taken out,
+    /// since every reply to such a push would otherwise miss.
+    #[inline(always)]
+    pub(crate) fn key_after_guess(&self, play: &Play) -> u64 {
+        let position: &Position = self;
+        let color = position.active_color;
+        let mut key = position.key ^ ZOBRIST.side;
+        if let Some(piece) = position.squares[(play.from & 63) as usize] {
+            key ^= ZOBRIST.get_piece_key(play.from, piece, color)
+                ^ ZOBRIST.get_piece_key(play.to, piece, color);
+        }
+        if let Some(capture) = play.capture {
+            key ^= ZOBRIST.get_piece_key(play.to, capture, !color);
+        }
+        if let Some(en_passant) = position.en_passant {
+            key ^= ZOBRIST.en_passant_key(en_passant.as_index());
+        }
+        key
+    }
+
     pub(crate) fn make_move(&mut self, play: &Play) -> bool {
         self.make_move_impl::<true>(play)
     }
@@ -3435,6 +3465,71 @@ mod position_key {
         // both lines end with a knight move, so any en passant right on the
         // way has expired
         assert_eq!(a.key, b.key);
+    }
+}
+
+#[cfg(test)]
+mod key_guess {
+    use super::{Board, fens};
+    use crate::bench;
+    use pretty_assertions::assert_eq;
+
+    /// Two plies from every core and bench position. The guess is the key
+    /// for every move outside the kinds its comment gives up, and those
+    /// kinds are few. Replies to a double push a pawn can answer have to be
+    /// in the walk, since they are where the square taken out of the guess
+    /// is read.
+    #[test]
+    fn the_guess_is_the_key_for_a_move_that_changes_only_its_two_squares() {
+        #[derive(Default)]
+        struct Counts {
+            plain: usize,
+            other: usize,
+            after_a_push: usize,
+        }
+        fn walk(board: &mut Board, depth: usize, counts: &mut Counts) {
+            for play in &board.generate_moves() {
+                let guess = board.key_after_guess(play);
+                let rights = board.castle;
+                let answers_a_push = board.en_passant.is_some();
+                if !board.make_move(play) {
+                    continue;
+                }
+                let changes_more = play.castle
+                    || play.en_passant
+                    || play.promote.is_some()
+                    || board.castle != rights
+                    || board.en_passant.is_some();
+                if changes_more {
+                    counts.other += 1;
+                } else {
+                    counts.plain += 1;
+                    counts.after_a_push += usize::from(answers_a_push);
+                    assert_eq!(guess, board.key, "{} into {}", play, board.to_fen());
+                }
+                if depth > 1 {
+                    walk(board, depth - 1, counts);
+                }
+                board.undo_move();
+            }
+        }
+        let mut fens: Vec<String> = fens::CORE.iter().map(|f| f.to_string()).collect();
+        fens.extend(bench::positions().into_iter().map(|p| p.fen));
+        let mut counts = Counts::default();
+        for fen in fens {
+            let mut board = Board::from_fen(&fen).unwrap();
+            walk(&mut board, 2, &mut counts);
+        }
+        assert!(
+            counts.plain > 9 * counts.other,
+            "the guess priced {} moves and gave up {}",
+            counts.plain,
+            counts.other
+        );
+        assert!(
+            counts.after_a_push > 0,
+            "no reply to a double push a pawn could answer was walked"
+        );
     }
 }
 
