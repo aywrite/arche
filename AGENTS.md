@@ -23,7 +23,10 @@ be wrong, and which experiments have already been measured and rejected.
   asked for. Keep them in a scratch directory.
 - Review fixes are folded into the commits they fix rather than added on top.
   Rebuild the branch and push with `--force-with-lease`.
-- Pull request descriptions are short, plain and self-contained.
+- Pull request descriptions are short, plain and self-contained: two or three
+  paragraphs on what changed and why. Do not open by counting or listing the
+  commits. Leave out the bench, speed and elo figures, which CI posts on the
+  pull request and the commits already carry as trailers.
 - For a change that is not trivial, have a second agent review it if one is
   available, and check its findings against the code before acting on them.
 
