@@ -14,10 +14,6 @@ worth doing.
   off a table by the node's depth and the move's index, which took +19 ±11 over 2,000
   games at 10+0.1. Reducing the losing captures and reading the history table for the
   eligibility are what remain, each measured on its own
-- draw knowledge in the evaluation. The material signatures that cannot mate
-  read zero. What remains is a scale factor on the endgame half for the near
-  drawn endings that rule does not catch: opposite coloured bishops with pawns,
-  and a pawnless minor piece advantage, neither of which the signatures reach
 - the rest of evaluation: the rest of king safety, the rest of pawn structure, and special
   cases such as the bishop pair and open files. Mobility has been fitted three times. The
   first fit read 1,812 games and rounded six of the eight weights to zero; the second read
@@ -54,6 +50,11 @@ worth doing.
   5d34488 against ec3d213, on a search older than the one it landed on, so 8027c08 carries
   no trailer. A held-out loss cannot choose between two fits of one term: it favoured the
   first mobility fit while covering zero, and the games ranked the two
+- draw knowledge in the evaluation. The material signatures that cannot mate
+  read zero. A scale factor on the endgame half for opposite coloured bishops with
+  pawns and for a pawnless minor piece advantage was played and did not resolve
+  (under Measured and rejected). Another attempt has to read something the material
+  signature does not, such as where the pawns stand
 - the rest of the uci protocol
   - the only options advertised are `Hash`, the `Clear Hash` button, a `Threads` fixed at
     one, `Move Overhead` and `Debug Log File`, so everything else an interface might set,
