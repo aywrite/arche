@@ -231,7 +231,7 @@ pub(super) const CACHE_BITS: usize = 13;
 
 #[cfg(test)]
 mod tests {
-    use super::{Board, COUNTS, Color, MASKS, RANKS_AHEAD, counts_of, files_of, key, king_files};
+    use super::{Board, COUNTS, Color, MASKS, counts_of, files_of, key, king_files};
     use pretty_assertions::assert_eq;
 
     /// A piece that is neither a pawn nor a king leaves the key alone, and
@@ -428,8 +428,8 @@ mod tests {
             let rank = i32::from(square / 8);
             for (side, forward) in [(Color::White, 1), (Color::Black, -1)] {
                 let i = side as usize;
-                for step in 0..RANKS_AHEAD {
-                    let mask = MASKS.ahead[step][i][square as usize];
+                for (step, ahead) in MASKS.ahead.iter().enumerate() {
+                    let mask = ahead[i][square as usize];
                     let target = rank + forward * (step as i32 + 1);
                     if !(0..8).contains(&target) {
                         assert_eq!(mask, 0, "{:?} on {} at {} ahead", side, square, step + 1);
