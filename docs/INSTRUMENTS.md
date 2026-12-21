@@ -254,11 +254,12 @@ do not pool them. Which way the extra ply biases the depth one rate has not
 been measured.
 
 The sampling is the census's. Only a late quiet at a node deep enough to reduce
-offers a scout, so the stream is sparser than the census's, and every fail low
-kept costs a reference search in the replay. The attention model the skip once
-read was fitted on positions from our own games, one ledger a root, split by
-opening pair, so a threshold chosen off these rows is read back on the other
-half of the pairs rather than on the rows it was chosen on.
+offers a scout (a reduced losing capture is not recorded), so the stream is
+sparser than the census's, and every fail low kept costs a reference search in
+the replay. The attention model the skip once read was fitted on positions from
+our own games, one ledger a root, split by opening pair, so a threshold chosen
+off these rows is read back on the other half of the pairs rather than on the
+rows it was chosen on.
 
 The run ends with a line per depth: the scouts (skipped rows are counted apart,
 so the fail low share keeps its denominator), the skipped count, the fail low
@@ -298,8 +299,9 @@ multiply, as rules on unrelated parts of the tree would, or whether the pair
 frees more or less than that. A keyword given twice is refused, so a pair is
 one word; the same switch twice and a third switch are refused too. Where one
 switch of a pair is only ever asked under the other (`adaptive_null_move` under
-`null_move`; `deep_reductions`, `late_move_pruning` and `reduction_table`
-under `late_move_reductions`), the pair searches as many nodes as the outer
+`null_move`; `deep_reductions`, `late_move_pruning`,
+`losing_capture_reductions` and `reduction_table` under
+`late_move_reductions`), the pair searches as many nodes as the outer
 single, position by position, which a test holds.
 
 **`off` absent means both sides are the default**, which the header says as
@@ -397,7 +399,7 @@ decision with that one decision inverted. Four kinds can be inverted:
 | `reverse_futility` | the margin answered the node | the node does not answer from the margin, and the null move then gets its turn |
 | `null_move` | the pass cleared beta | the node goes on to its moves |
 | `skip` | a late quiet was passed over, by the margin at depth four and up or by a shallow rule below | the move is searched unreduced |
-| `trusted_scout` | a reduced scout came back at or below alpha | the move goes on to the probe and the proof, as if the scout had failed high |
+| `trusted_scout` | a reduced scout of a late quiet came back at or below alpha (a losing capture's scout is not offered) | the move goes on to the probe and the proof, as if the scout had failed high |
 
 `kinds` narrows the sampling to the kinds named, and `from` to decisions at
 that depth and deeper. Shallow decisions are most of them, so a run after

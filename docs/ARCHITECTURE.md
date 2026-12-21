@@ -80,7 +80,9 @@ factorization machine term over every pair of pieces.
 - **late_move.rs**: What a node does with a quiet move its ordering put
   late. The late move reduction scouts such a move shallower, by plies read
   off a table by the node's depth and the move's index, and trusts the
-  answer when it comes back low. The scout runs a ply deeper still once the
+  answer when it comes back low. A capture the swap prices as losing is
+  scouted the same way, by the table's amount alone. The scout of a quiet
+  runs a ply deeper still once the
   move's index passes a floor that rises with the node's depth. From depth
   four a move is not searched at all when the static evaluation stands a
   margin under beta that grows with depth. At depths one to three, below

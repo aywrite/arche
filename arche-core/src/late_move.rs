@@ -18,8 +18,9 @@
 //! and the deep skip never decide at one depth.
 //!
 //! `Rules::reduces` and `decide_admitted` cover the rest. The late move
-//! reduction scouts a quiet move searched after the fourth, with the
-//! exemptions `Admission::reduces` lists. From `DEEP_REDUCTION_MIN_DEPTH`
+//! reduction scouts a quiet move searched after the fourth, and a capture
+//! the swap prices as losing, with the exemptions `Admission::reduces`
+//! lists. From `DEEP_REDUCTION_MIN_DEPTH`
 //! a move is dropped when the static evaluation stands a margin under
 //! beta, the margin growing with depth. The scout of a move the skip keeps
 //! gets an extra ply when
@@ -230,10 +231,11 @@ impl Rules {
     }
 
     /// Whether the late move reduction may scout this move, at the node's
-    /// alpha and searched count as the move is reached.
+    /// alpha and searched count as the move is reached. `losing` is whether
+    /// the move stands in the order's losing capture band.
     #[inline]
-    pub(crate) fn reduces(&self, node: &Node, m: &Play) -> bool {
-        self.admission.reduces(node, m)
+    pub(crate) fn reduces(&self, node: &Node, m: &Play, losing: bool) -> bool {
+        self.admission.reduces(node, m, losing)
     }
 }
 
@@ -274,9 +276,13 @@ pub(crate) struct Features {
 /// searched already, the table's move among them. The reduction's
 /// exemptions are asked first, so a node that reduces nothing pays for no
 /// evaluation.
+///
+/// The loop reads whether a capture is losing off its place in the order;
+/// here the swap is asked, which is what put it there.
 #[cfg(test)]
 pub(crate) fn decide(search: &Search, node: &Node, rules: &mut Rules, m: &Play) -> Verdict {
-    if !rules.reduces(node, m) {
+    let losing = m.capture.is_some() && search.board.see(m) < 0;
+    if !rules.reduces(node, m, losing) {
         return Verdict::Scout(0);
     }
     decide_admitted(search, node, rules, m)
@@ -463,6 +469,8 @@ struct Admission {
     from: usize,
     /// `from` while alpha is short of a mate, else never.
     reach: usize,
+    /// Whether a losing capture may be scouted as a quiet is.
+    captures: bool,
 }
 
 fn admission(config: &SearchConfig, node: &Node) -> Admission {
@@ -483,6 +491,7 @@ fn admission(config: &SearchConfig, node: &Node) -> Admission {
         } else {
             from
         },
+        captures: config.losing_capture_reductions,
     }
 }
 
@@ -513,11 +522,16 @@ impl Admission {
     ///
     /// The reduction guesses that a move the ordering put late is worth
     /// less than alpha, and is refused wherever that guess has nothing to
-    /// stand on. The first moves are searched whole. A capture or a
-    /// promotion was priced on material, not on its place in the order;
-    /// that takes in the losing captures, which sort behind the quiets, and
-    /// reducing them is a follow-up. A side in check has evasions, not late
-    /// moves. A scout a ply short of a mate at either bound can only say no.
+    /// stand on. The first moves are searched whole. A promotion, and a
+    /// capture the swap prices as winning or even, was put where it is on
+    /// material rather than on a guess, and is searched whole wherever it
+    /// comes. A losing capture sorts behind the quiets on the same price,
+    /// and the price says it gives material away, so it is scouted as a
+    /// late quiet is. `losing` is the loop's word that the move stands in
+    /// the order's losing band. A list too long for the inline buffer is
+    /// ordered whole and has no such band, so no capture in it is reduced.
+    /// A side in check has evasions, not late moves. A scout a ply short of
+    /// a mate at either bound can only say no.
     ///
     /// A beta that is still the root's own bound stands the reduction down
     /// as a policy rather than a proof: that node's answer is what the root
@@ -529,13 +543,18 @@ impl Admission {
     /// A quiet move that gives check is reduced like any other: exempting
     /// checks was measured and lost (docs/ROADMAP.md).
     #[inline]
-    fn reduces(&self, node: &Node, m: &Play) -> bool {
-        self.admits(node) && m.capture.is_none() && m.promote.is_none()
+    fn reduces(&self, node: &Node, m: &Play, losing: bool) -> bool {
+        debug_assert!(!losing || m.capture.is_some(), "a quiet in the losing band");
+        self.admits(node)
+            && m.promote.is_none()
+            && (m.capture.is_none() || (losing && self.captures))
     }
 }
 
 /// The gate: whether a move `Rules::reduces` accepted is skipped, or
-/// scouted a ply shallower than the amount alone would give it. The skip is
+/// scouted a ply shallower than the amount alone would give it. A losing
+/// capture takes the amount alone: the skip's margin and the deeper
+/// scout's index floor were both chosen on rows of quiet moves. The skip is
 /// asked first, off the evaluation's margin under beta. Both need the depth
 /// where the deeper
 /// scout keeps its full width ply, and neither is offered a move that gives
@@ -552,6 +571,7 @@ pub(crate) fn decide_admitted(
     let plain = || Verdict::Scout(amount(search.config, node.depth, searched, 0));
     if (!search.config.deep_reductions && !search.config.late_move_pruning)
         || node.depth < DEEP_REDUCTION_MIN_DEPTH
+        || m.capture.is_some()
     {
         return plain();
     }
@@ -721,6 +741,18 @@ mod tests {
             ..SearchConfig::reference()
         }
     }
+
+    /// `config` with the losing captures reduced as well.
+    fn with_captures(config: SearchConfig) -> SearchConfig {
+        SearchConfig {
+            losing_capture_reductions: true,
+            ..config
+        }
+    }
+
+    /// The rook on a4 takes a pawn on e4 the pawn on d5 defends: a rook
+    /// for a pawn, and the quiet a4a5 beside it.
+    const A_LOSING_CAPTURE: &str = "7k/8/8/3p4/R3p3/8/8/7K w - - 0 1";
 
     /// The reference with quiet futility alone on.
     fn futility() -> SearchConfig {
@@ -1018,11 +1050,12 @@ mod tests {
     }
 
     /// At a node that admits a reduction the move decides it: a quiet move
-    /// is reduced, and a capture or a promotion is not. Read with no board,
-    /// since the rule reads the node half and the move alone.
+    /// is reduced, a capture in the losing band is reduced with its switch
+    /// on, and any other capture and a promotion are not. Read with no
+    /// board, since the rule reads the node half, the move and its band.
     #[test]
-    fn a_node_that_admits_reduces_a_quiet_and_not_a_capture_or_a_promotion() {
-        let config = reducing();
+    fn a_node_that_admits_reduces_a_quiet_and_a_losing_capture_and_not_a_promotion() {
+        let config = with_captures(reducing());
         let mut node = Node::open(
             LATE_MOVE_MIN_DEPTH,
             false,
@@ -1038,17 +1071,22 @@ mod tests {
         let quiet = Play::new(0, 8, None, None, false, false);
         let capture = Play::new(0, 8, Some(Piece::Pawn), None, false, false);
         let promotes = Play::new(49, 57, None, Some(PromotePiece::Queen), false, false);
-        assert!(half.reduces(&node, &quiet));
-        assert!(!half.reduces(&node, &capture));
-        assert!(!half.reduces(&node, &promotes));
+        assert!(half.reduces(&node, &quiet, false));
+        assert!(half.reduces(&node, &capture, true));
+        assert!(!half.reduces(&node, &capture, false));
+        assert!(!half.reduces(&node, &promotes, false));
+        // and with the switch off the losing band is searched whole
+        let half = admission(&reducing(), &node);
+        assert!(half.reduces(&node, &quiet, false));
+        assert!(!half.reduces(&node, &capture, true));
     }
 
     #[test]
-    fn a_capture_is_never_reduced() {
+    fn a_winning_capture_is_never_reduced() {
         // the same call the quiet is reduced under, with the capture in
-        // its place. This one wins a pawn; a losing capture is exempt the
-        // same way, since the test reads the capture and not the swap
-        let mut s = Stand::new(fens::A_CAPTURE_AND_QUIETS, reducing());
+        // its place. This one wins a pawn, so it is exempt with the losing
+        // captures reduced
+        let mut s = Stand::new(fens::A_CAPTURE_AND_QUIETS, with_captures(reducing()));
         let quiet = play_named(&s.board, "a4a5");
         let capture = play_named(&s.board, "a4e4");
         assert!(quiet.capture.is_none() && capture.capture.is_some());
@@ -1082,6 +1120,54 @@ mod tests {
             ),
             Verdict::Scout(0)
         );
+    }
+
+    #[test]
+    fn a_losing_capture_is_reduced_only_with_its_switch() {
+        let mut s = Stand::new(A_LOSING_CAPTURE, reducing());
+        let capture = play_named(&s.board, "a4e4");
+        assert!(capture.capture.is_some() && s.board.see(&capture) < 0);
+        let at =
+            |s: &mut Stand, searched| s.verdict(&capture, searched, LATE_MOVE_MIN_DEPTH, -100, 100);
+        assert_eq!(at(&mut s, LATE_MOVE_THRESHOLD), Verdict::Scout(0));
+        s.config = with_captures(reducing());
+        assert_eq!(
+            at(&mut s, LATE_MOVE_THRESHOLD),
+            Verdict::Scout(LATE_MOVE_REDUCTION)
+        );
+        // under the threshold it is searched whole, as a quiet is
+        assert_eq!(at(&mut s, LATE_MOVE_THRESHOLD - 1), Verdict::Scout(0));
+    }
+
+    #[test]
+    fn a_losing_capture_takes_the_amount_alone() {
+        // bounds that skip the quiet, and an index that would give a kept
+        // quiet the deeper scout: the capture is neither skipped nor
+        // deepened
+        let mut s = Stand::new(A_LOSING_CAPTURE, with_captures(pruning()));
+        let quiet = play_named(&s.board, "a4a5");
+        let capture = play_named(&s.board, "a4e4");
+        let eval = s.eval();
+        const SEARCHED: usize = 10;
+        for depth in [DEEP_REDUCTION_MIN_DEPTH, 5, 6] {
+            let ((alpha, beta), (inside_alpha, inside_beta)) = on_margin(eval, depth);
+            assert_eq!(
+                s.verdict(&quiet, SEARCHED, depth, alpha, beta),
+                Verdict::Skip
+            );
+            assert_eq!(
+                s.verdict(&capture, SEARCHED, depth, alpha, beta),
+                Verdict::Scout(LATE_MOVE_REDUCTION)
+            );
+            assert_eq!(
+                s.verdict(&quiet, SEARCHED, depth, inside_alpha, inside_beta),
+                Verdict::Scout(DEEP_REDUCTION)
+            );
+            assert_eq!(
+                s.verdict(&capture, SEARCHED, depth, inside_alpha, inside_beta),
+                Verdict::Scout(LATE_MOVE_REDUCTION)
+            );
+        }
     }
 
     #[test]
