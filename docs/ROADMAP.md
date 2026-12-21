@@ -737,3 +737,25 @@ of these again without saying what is different this time.
   quiescence did not read it. +1 ±6 over 6,000 games at 10+0.1 against b0600cb (sprt
   [0, 5] unresolved at the cap, LLR -0.86), at 0.975 to 0.995 times master's nodes a
   second. The bench rose 7.1% and the tactical count went from 231 to 232.
+- Asking a full width child's table entry before the move is made, and skipping the make
+  where the probe cuts: a first step towards a child kept as its parent and a move until
+  something needs the position. The parent works out the child's key, fifty move count and
+  legality (`Position::peek`, which declines king moves, castling, en passant, promotions
+  and a parent in check) and asks what `alpha_beta` asks before its probe, the node
+  bookkeeping included, so the node counts are identical. Asked at every full width child
+  that is not a leaf, 3.07% more instructions over the bench and 3.52% over the games
+  suite; at the reduced scouts alone, which cut most often (25% of them, 59% at a pv
+  node), 0.78% and 0.69% more. The make it saves is about 282 instructions on the games
+  suite and 401k of the 3.4M children the first of those asked at cut, so an attempt has
+  to cost under about 30 instructions, and the peek alone costs about 78. Handing the
+  probe's answer down to a child that is made would save about 0.1%. Branch
+  `search/table-first` holds the code. The wider idea has the same problem: counted at
+  961aaf2, 11.7% of the children made on the bench and 18.9% on the games suite end
+  without evaluating or generating a move, and the rest need the board.
+- A full key evaluation cache, which would let a child that only stands pat be answered
+  from its key. It is exact, and at 2^16 entries it answers 17% of those children on the
+  bench and 30% on the games suite (27% and 32% at 2^22). It saves 0.9% of the
+  instructions on the bench and 2.0% on the games suite while L1 data misses rise by 17%
+  and 11%; at 2^18 entries the saving is 1.4% and 0.8%, with misses up 17% and 15%.
+  Measured at 961aaf2 under cachegrind and not timed, since the box could not resolve the
+  rate to better than ±13%.
