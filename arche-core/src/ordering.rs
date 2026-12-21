@@ -506,16 +506,7 @@ impl MoveOrdering {
                 losing: 0,
             };
         }
-        let keys = &mut keys[..captures];
-        for i in 1..keys.len() {
-            let k = keys[i];
-            let mut j = i;
-            while j > 0 && keys[j - 1] > k {
-                keys[j] = keys[j - 1];
-                j -= 1;
-            }
-            keys[j] = k;
-        }
+        let keys = &keys[..captures];
         let sorted = &mut self.sorted;
         sorted[..captures].copy_from_slice(&moves[..captures]);
         // the head the front captures are written from: one place in when a
@@ -541,11 +532,18 @@ impl MoveOrdering {
                 1
             }
         };
-        for (slot, key) in moves[head..head + front].iter_mut().zip(&keys[..front]) {
-            *slot = sorted[(key & PLACE_MASK) as usize];
-        }
-        for (slot, key) in moves[len - losing..].iter_mut().zip(&keys[front..]) {
-            *slot = sorted[(key & PLACE_MASK) as usize];
+        // each capture straight to its place by rank: the count of the keys
+        // under its own, which are distinct since each carries its place. A
+        // rank under `front` is a front capture, behind the head; the rest
+        // are the losing tail at the end of the list
+        let gap = len - losing - head - front;
+        for (i, &key) in keys.iter().enumerate() {
+            let rank = keys
+                .iter()
+                .map(|&other| usize::from(other < key))
+                .sum::<usize>();
+            let place = head + rank + usize::from(rank >= front) * gap;
+            moves[place] = sorted[i];
         }
         Ordered {
             front: front + head,
