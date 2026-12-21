@@ -759,3 +759,11 @@ of these again without saying what is different this time.
   and 11%; at 2^18 entries the saving is 1.4% and 0.8%, with misses up 17% and 15%.
   Measured at 961aaf2 under cachegrind and not timed, since the box could not resolve the
   rate to better than ±13%.
+- Settling legality and check on the parent, from a pin mask for the mover's king and
+  `check_info` for the other king, so that the make only moves pieces. Not built: the
+  arithmetic is against it. Check and legality are about 51 of the make's 282
+  instructions on the games suite, mostly mask tests the parent's masks would replace with
+  other mask tests, so a make would save perhaps 35. `check_info` costs about 71 under
+  callgrind and is asked today at 462k nodes, where the late move rules want it; this
+  needs it and a pin mask of about the same cost at the 2.9M nodes that make a move, about
+  140 instructions each against 2.3 makes a node, or roughly 240M saved for 370M spent.
