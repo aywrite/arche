@@ -567,6 +567,34 @@ pub(crate) fn decide_admitted(
     rules: &mut Rules,
     m: &Play,
 ) -> Verdict {
+    match gate(search, node, rules, m) {
+        Verdict::Scout(1..) if earned(search, node, m) => Verdict::Scout(0),
+        verdict => verdict,
+    }
+}
+
+/// Whether a quiet the gate would scout shallower is searched whole
+/// instead: the order holds a positive history for it, so it has cut more
+/// often than it was tried in vain. Over the reduced scouts of the games
+/// suite (`arche reductions 8 every 4 cap 2000000 epd
+/// arche-core/games.epd` at a5b4d16, 98,898 scouted rows), a move with a
+/// positive butterfly entry failed low wrongly 1.87% of the time against
+/// 1.00% for the rest, and was 9.6% of the scouts and 15.7% of the harm.
+/// A skip is not asked about: the margin's rule stands as it is. A node
+/// whose memories are off orders by no history, and none is read.
+fn earned(search: &Search, node: &Node, m: &Play) -> bool {
+    search.config.history_exemption
+        && m.capture.is_none()
+        && node.ply.is_some_and(|ply| {
+            search
+                .ordering
+                .order_history(search.board, m, ply, node.depth)
+                > 0
+        })
+}
+
+/// The gate before the history's exemption.
+fn gate(search: &Search, node: &Node, rules: &mut Rules, m: &Play) -> Verdict {
     let searched = node.answer.searched;
     let plain = || Verdict::Scout(amount(search.config, node.depth, searched, 0));
     if (!search.config.deep_reductions && !search.config.late_move_pruning)
@@ -1168,6 +1196,32 @@ mod tests {
                 Verdict::Scout(LATE_MOVE_REDUCTION)
             );
         }
+    }
+
+    #[test]
+    fn a_quiet_with_a_positive_history_is_searched_whole() {
+        // the quiet is reduced with no history, and once a cutoff at
+        // another ply has taught it a positive entry it is searched whole,
+        // with the switch on and only then
+        let mut s = Stand::new(fens::A_CAPTURE_AND_QUIETS, reducing());
+        let quiet = play_named(&s.board, "a4a5");
+        let other = play_named(&s.board, "a4b4");
+        let color = s.board.active_color;
+        s.ply = Some(2);
+        let at = |s: &mut Stand, m: &Play| {
+            s.verdict(m, LATE_MOVE_THRESHOLD, LATE_MOVE_MIN_DEPTH, -100, 100)
+        };
+        let reduced = Verdict::Scout(LATE_MOVE_REDUCTION);
+        assert_eq!(at(&mut s, &quiet), reduced);
+        s.ordering.cutoff(&s.board, color, &quiet, &[other], 0, 4);
+        assert_eq!(at(&mut s, &quiet), reduced, "off the switch");
+        s.config.history_exemption = true;
+        assert_eq!(at(&mut s, &quiet), Verdict::Scout(0));
+        // the move it was tried before was marked down, and is reduced
+        assert_eq!(at(&mut s, &other), reduced);
+        // a node whose memories are off reads no history
+        s.ply = None;
+        assert_eq!(at(&mut s, &quiet), reduced);
     }
 
     #[test]

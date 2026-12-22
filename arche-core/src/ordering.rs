@@ -347,6 +347,24 @@ impl MoveOrdering {
         self.history[color as usize][m.from as usize][m.to as usize]
     }
 
+    /// What the quiet order keys a move by at a node `ply` from the root
+    /// with `depth` left, killers aside: the butterfly entry plus the
+    /// continuation entry under the move that reached the node, where the
+    /// node reads one. Read without teaching anything.
+    #[inline]
+    pub(crate) fn order_history(&self, board: &Position, m: &Play, ply: usize, depth: u8) -> i32 {
+        let color = board.active_color;
+        let butterfly = self.history_score(color, m);
+        let continuation = self.continuation_base(color, ply, depth).map_or(0, |base| {
+            continued(
+                &self.continuation[base..base + CONTINUATION_BLOCK],
+                board,
+                m,
+            )
+        });
+        butterfly + continuation
+    }
+
     /// The butterfly score of a quiet move, and none for a capture or a
     /// promotion: the memories score quiet moves alone.
     #[inline]

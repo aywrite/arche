@@ -547,6 +547,10 @@ pub struct SearchConfig {
     /// shallower as a late quiet is, by the table's amount alone. Rides on
     /// `late_move_reductions`.
     pub losing_capture_reductions: bool,
+    /// Whether a late quiet the order holds a positive history for is
+    /// searched whole rather than scouted shallower. Rides on
+    /// `late_move_reductions`.
+    pub history_exemption: bool,
     /// Whether a quiet move at depths one to three is dropped when the
     /// static evaluation plus a margin a ply cannot reach alpha.
     pub quiet_futility: bool,
@@ -691,7 +695,7 @@ impl SearchConfig {
     ///
     /// `taint` is not among them: it is a policy with four values rather
     /// than a switch, and `residuals` already takes it.
-    pub const SWITCHES: [(&'static str, TurnOff); 16] = [
+    pub const SWITCHES: [(&'static str, TurnOff); 17] = [
         ("reverse_futility", |config| config.reverse_futility = false),
         ("null_move", |config| config.null_move = false),
         ("adaptive_null_move", |config| {
@@ -708,6 +712,9 @@ impl SearchConfig {
         }),
         ("losing_capture_reductions", |config| {
             config.losing_capture_reductions = false
+        }),
+        ("history_exemption", |config| {
+            config.history_exemption = false
         }),
         ("quiet_futility", |config| config.quiet_futility = false),
         ("late_move_count", |config| config.late_move_count = false),
@@ -751,6 +758,7 @@ impl SearchConfig {
             deep_reductions: false,
             late_move_pruning: false,
             losing_capture_reductions: false,
+            history_exemption: false,
             quiet_futility: false,
             late_move_count: false,
             reduction_table: false,
@@ -808,6 +816,7 @@ impl Default for SearchConfig {
             deep_reductions: true,
             late_move_pruning: true,
             losing_capture_reductions: true,
+            history_exemption: true,
             quiet_futility: true,
             late_move_count: true,
             reduction_table: true,
@@ -931,6 +940,7 @@ mod switches {
             ("late_move_reductions", "deep_reductions"),
             ("late_move_reductions", "late_move_pruning"),
             ("late_move_reductions", "losing_capture_reductions"),
+            ("late_move_reductions", "history_exemption"),
             ("late_move_reductions", "reduction_table"),
         ] {
             assert_ne!(nodes(one(inner).config()), default, "{inner} did nothing");

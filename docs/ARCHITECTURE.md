@@ -81,7 +81,8 @@ factorization machine term over every pair of pieces.
   late. The late move reduction scouts such a move shallower, by plies read
   off a table by the node's depth and the move's index, and trusts the
   answer when it comes back low. A capture the swap prices as losing is
-  scouted the same way, by the table's amount alone. The scout of a quiet
+  scouted the same way, by the table's amount alone. A quiet the order holds
+  a positive history for is searched whole rather than scouted. The scout of a quiet
   runs a ply deeper still once the
   move's index passes a floor that rises with the node's depth. From depth
   four a move is not searched at all when the static evaluation stands a
