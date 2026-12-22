@@ -745,3 +745,45 @@ of these again without saying what is different this time.
   quiescence did not read it. +1 ±6 over 6,000 games at 10+0.1 against b0600cb (sprt
   [0, 5] unresolved at the cap, LLR -0.86), at 0.975 to 0.995 times master's nodes a
   second. The bench rose 7.1% and the tactical count went from 231 to 232.
+- Asking a full width child's table entry before the move is made, and skipping the make
+  where the probe cuts: a first step towards a child kept as its parent and a move until
+  something needs the position. The parent works out the child's key, fifty move count and
+  legality (`Position::peek`, which declines king moves, castling, en passant, promotions
+  and a parent in check) and asks what `alpha_beta` asks before its probe, the node
+  bookkeeping included, so the node counts are identical. Asked at every full width child
+  that is not a leaf, 3.07% more instructions over the bench and 3.52% over the games
+  suite; at the reduced scouts alone, which cut most often (25% of them, 59% at a pv
+  node), 0.78% and 0.69% more. The make it saves is about 282 instructions on the games
+  suite and 401k of the 3.4M children the first of those asked at cut, so an attempt has
+  to cost under about 30 instructions, and the peek alone costs about 78. Handing the
+  probe's answer down to a child that is made would save about 0.1%. The wider idea has
+  the same problem: counted at 961aaf2, 11.7% of the children made on the bench and 18.9%
+  on the games suite end without evaluating or generating a move, and the rest need the
+  board. The prefetch in 8b879a8 guesses the same key before the make and only fetches the
+  bucket with it, so it needs no peek and gains because the make runs while the bucket
+  travels. Branch `search/table-first` holds the code.
+- A full key evaluation cache, which would let a child that only stands pat be answered
+  from its key. It is exact, and at 2^16 entries it answers 17% of those children on the
+  bench and 30% on the games suite (27% and 32% at 2^22). It saves 0.9% of the
+  instructions on the bench and 2.0% on the games suite while L1 data misses rise by 17%
+  and 11%; at 2^18 entries the saving is 1.4% and 0.8%, with misses up 17% and 15%.
+  Measured at 961aaf2 under cachegrind and not timed, since the box could not resolve the
+  rate to better than ±13%.
+- Settling legality and check on the parent, from a pin mask for the mover's king and
+  `check_info` for the other king, so that the make only moves pieces. Not built: the
+  arithmetic is against it. Check and legality are about 51 of the make's 282
+  instructions on the games suite, mostly mask tests the parent's masks would replace with
+  other mask tests, so a make would save perhaps 35. `check_info` costs about 71 under
+  callgrind and is asked today at 462k nodes, where the late move rules want it; this
+  needs it and a pin mask of about the same cost at the 2.9M nodes that make a move, about
+  140 instructions each against 2.3 makes a node, or roughly 240M saved for 370M spent.
+- Taking the branches out of the make: picking a side's board, the pawn key and the
+  king's square by mask and select rather than by a test of the colour or the piece.
+  Under cachegrind's branch simulation at 961aaf2 the make mispredicts about three
+  branches a move (20.5M on the bench, 17% of the run's), on the piece moved, a capture,
+  a pawn and the lines through the king, each wrong 13% to 31% of the time. Five of them
+  written without branches took 3.0M of those mispredicts out and put 2.8% on the
+  bench's instructions, 231M of it in the make. Holding the two colour boards in an array
+  indexed by colour instead is 0.6% fewer instructions and leaves the mispredicts where
+  they were; it is on `scratch/branchless-make`, untimed. The branches that remain test
+  what the move is, and a mask costs more than guessing it.
