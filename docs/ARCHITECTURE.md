@@ -107,10 +107,11 @@ pieces.
   size.
 - **limits.rs**: When to stop searching. A clock, a node budget, a soft
   line past which no new depth begins, set from how much of the last
-  depth's nodes went to the chosen move, and a stop flag shared with the
-  interface thread. On a game clock the soft line is a part of the move's
-  share, and a depth already begun may run on past the share to a harder
-  limit. The flag is read in the same place as the clock,
+  depth's nodes went to the chosen move and how many depths have kept
+  that move, and a stop flag shared with the interface thread. On a game
+  clock the soft line is a part of the move's share, and a depth already
+  begun may run on past the share to a harder limit. The flag is read in
+  the same place as the clock,
   roughly every three thousand nodes.
 - **value.rs**: A score plus a taint bit recording whether it depended on
   a repetition or fifty move draw somewhere down its line. Such a score is

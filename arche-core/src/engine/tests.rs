@@ -1530,24 +1530,28 @@ mod search {
     }
 
     /// The soft line reads the nodes under the move a depth chose against
-    /// the nodes under every root move, and whether the move changed from
-    /// the depth before. Two root moves, counted twice and once.
+    /// the nodes under every root move, whether the move changed from the
+    /// depth before, and how many depths have kept it. Two root moves,
+    /// counted twice and once.
     #[test]
-    fn the_root_nodes_name_the_chosen_move_and_whether_it_changed() {
+    fn the_root_nodes_name_the_chosen_move_whether_it_changed_and_how_long_it_was_kept() {
         let mut e = engine(Board::new());
         let (chosen, other) = (play_named(&e.board, "e2e4"), play_named(&e.board, "d2d4"));
         e.count_root_nodes(chosen, 300);
         e.count_root_nodes(other, 200);
         e.count_root_nodes(chosen, 100);
-        let line = |before| e.root_nodes_for(chosen, before);
+        let line = |before| e.root_nodes_for(chosen, before, 4);
         assert_eq!(
             line(Some(other)),
             RootNodes {
                 chosen: 400,
                 total: 600,
-                changed: true
+                changed: true,
+                kept: 0
             }
         );
+        // a depth that keeps the move counts one more than the depth before
+        assert_eq!((line(Some(chosen)).kept, line(None).kept), (5, 0));
         assert_eq!(
             (line(Some(chosen)).changed, line(None).changed),
             (false, false)
@@ -1555,7 +1559,8 @@ mod search {
         assert_eq!(line(None).chosen, 400);
         // a move no search reached took nothing
         assert_eq!(
-            e.root_nodes_for(play_named(&e.board, "a2a3"), None).chosen,
+            e.root_nodes_for(play_named(&e.board, "a2a3"), None, 0)
+                .chosen,
             0
         );
     }
@@ -1575,6 +1580,7 @@ mod search {
         });
         assert_eq!(e.soft_lines.len(), 7);
         let (mut re_searched, mut changed) = (0, 0);
+        let (mut kept, mut longest) = (0, 0);
         let mut before = None;
         for (depth, line) in (1..).zip(&e.soft_lines) {
             let of_depth: Vec<_> = searches.iter().filter(|s| s.0 == depth).collect();
@@ -1594,10 +1600,14 @@ mod search {
                 "depth {depth}"
             );
             changed += usize::from(line.changed);
+            kept = if before == Some(play) { kept + 1 } else { 0 };
+            assert_eq!(line.kept, kept, "depth {depth}");
+            longest = longest.max(kept);
             before = Some(play);
         }
         assert!(re_searched > 0, "no depth searched again");
         assert!(changed > 0, "no depth changed its move");
+        assert!(longest > 0, "no depth kept its move");
     }
 
     /// A search stopped by its budget says it spent the budget, whichever
