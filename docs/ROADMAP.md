@@ -10,11 +10,6 @@ Each of these arrives with a `Bench:` trailer, and with an `Elo:` trailer from
 an SPRT when it changes how the engine plays. Roughly in the order they look
 worth doing.
 
-- the rest of the late move reductions. How far a late quiet is scouted back is read
-  off a table by the node's depth and the move's index, which took +19 ±11 over 2,000
-  games at 10+0.1, and the losing captures are scouted by the same table, which took
-  +13 ±8 over 3,500. Reading the history table for which moves are reduced, rather
-  than for how far (measured and rejected below), is what remains
 - the rest of evaluation: the rest of king safety, the rest of pawn structure, and special
   cases such as the bishop pair and open files. Mobility has been fitted three times. The
   first fit read 1,812 games and rounded six of the eight weights to zero; the second read
@@ -787,3 +782,11 @@ of these again without saying what is different this time.
   indexed by colour instead is 0.6% fewer instructions and leaves the mispredicts where
   they were; it is on `scratch/branchless-make`, untimed. The branches that remain test
   what the move is, and a mask costs more than guessing it.
+- Searching a late quiet whole when its order history (the butterfly and continuation
+  entries summed) is above zero, rather than scouting it. On the reduction ledger over
+  the games suite at a5b4d16, 98,898 scouted rows, a positive butterfly entry failed low
+  wrongly 1.87% of the time against 1.00% for the rest, on 9.6% of the scouts and 15.7%
+  of the harm. -23 ±10 over 2,000 games at 10+0.1 against a5b4d16 (sprt [0, 5] failed at
+  LLR -4.42), at 0.980 to 0.997 times master's nodes a second. The bench grew 24.9%.
+  With the history rejected for how far a move is reduced and now for whether, the late
+  move reduction has no item left on the list. It is on `claude/lmr-history-eligibility`.
