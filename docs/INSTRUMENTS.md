@@ -288,8 +288,8 @@ record under one lane, so a key one side holds and the other does not is a
 fact about the trees rather than the buffers.
 
 `off` names a switch from `SearchConfig::SWITCHES` in `engine.rs`, and a run
-naming anything else is refused and told what a switch may be. A field the
-table leaves out fails `turning_every_switch_off_gives_the_reference`.
+naming anything else is refused and told what a switch may be. The table and
+the fields are written from one list, so a new switch is in it already.
 `taint` is not among them: it is a policy with four values, and `residuals` takes it.
 
 `off` may name two switches joined by a comma, `off

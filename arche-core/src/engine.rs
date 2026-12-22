@@ -496,68 +496,116 @@ impl SearchParameters {
     }
 }
 
-/// The policies a search runs under: the shortcuts it takes and the scores
-/// it trusts. Each changes the tree searched, so changing one moves the
-/// bench.
-///
-/// Two configurations are named. The reference has every shortcut off and
-/// every refusal on: alpha-beta with a table that never introduces a pruning
-/// error, though a cutoff from a deeper entry can return a different
-/// fail-soft value. The exactness tests check that a position searched warm
-/// answers as it does cold, deepened as it does direct, and with a small
-/// table as with a large one. The default is what the engine plays with.
-///
-/// A switch that rides on another is never asked with that one off, which
-/// `a_rule_asked_only_under_another_has_no_site_with_that_one_off` holds.
-/// The late move switches are described where they are decided, in
-/// `late_move.rs`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SearchConfig {
-    /// What the search does about draw tainted transposition scores. What
-    /// each policy costs is measured with `bench hash <MB> taint <word>`.
-    pub taint: TaintPolicy,
+/// Writes [`SearchConfig`] and everything that has to name each of its
+/// switches: the fields, the table a run names them by, the reference and
+/// the default. The switches are listed once, below, each with what it does
+/// and whether the engine plays with it on.
+macro_rules! search_config {
+    ($($(#[$doc:meta])* $switch:ident: $default:literal,)*) => {
+        /// The policies a search runs under: the shortcuts it takes and the scores
+        /// it trusts. Each changes the tree searched, so changing one moves the
+        /// bench.
+        ///
+        /// Two configurations are named. The reference has every shortcut off and
+        /// every refusal on: alpha-beta with a table that never introduces a pruning
+        /// error, though a cutoff from a deeper entry can return a different
+        /// fail-soft value. The exactness tests check that a position searched warm
+        /// answers as it does cold, deepened as it does direct, and with a small
+        /// table as with a large one. The default is what the engine plays with.
+        ///
+        /// A switch that rides on another is never asked with that one off, which
+        /// `a_rule_asked_only_under_another_has_no_site_with_that_one_off` holds.
+        /// The late move switches are described where they are decided, in
+        /// `late_move.rs`.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub struct SearchConfig {
+            /// What the search does about draw tainted transposition scores. What
+            /// each policy costs is measured with `bench hash <MB> taint <word>`.
+            pub taint: TaintPolicy,
+            $($(#[$doc])* pub $switch: bool,)*
+        }
+
+        impl SearchConfig {
+            const SWITCH_COUNT: usize = [$(stringify!($switch)),*].len();
+
+            /// The switches a run may name, each beside the function that
+            /// turns it off, in field order.
+            ///
+            /// `taint` is not among them: it is a policy with four values
+            /// rather than a switch, and `residuals` already takes it.
+            pub const SWITCHES: [(&'static str, TurnOff); Self::SWITCH_COUNT] =
+                [$((stringify!($switch), |config| config.$switch = false)),*];
+
+            /// The search with every shortcut off: what the exactness tests hold
+            /// the search to, and the side a shortcut is measured against.
+            pub const fn reference() -> Self {
+                Self {
+                    taint: TaintPolicy::Refuse,
+                    $($switch: false,)*
+                }
+            }
+        }
+
+        impl Default for SearchConfig {
+            /// What the engine plays with: every shortcut on, the memories on, and
+            /// the table trusted behind the fifty move guard. Trusting tainted
+            /// scores beat refusing them by +48 ±23 over 308 games at 5+0.05
+            /// (286c60b); refusing paid in shallower endgame search. The guard cost
+            /// nothing a match could see and covers the one regime where a wrong
+            /// cutoff provably loses.
+            fn default() -> Self {
+                Self {
+                    taint: TaintPolicy::Rule50,
+                    $($switch: $default,)*
+                }
+            }
+        }
+    };
+}
+
+search_config! {
     /// Whether a node near the leaves may answer from its static evaluation
     /// alone when that stands far enough above beta.
-    pub reverse_futility: bool,
+    reverse_futility: true,
     /// Whether a node whose eval already stands above beta may hand the
     /// move to the other side and answer from a reduced search of that.
-    pub null_move: bool,
+    null_move: true,
     /// Whether the null move reduction grows with depth and with the eval's
     /// margin over beta rather than being the flat two. Rides on
     /// `null_move`, and changes no node's eligibility to pass.
-    pub adaptive_null_move: bool,
+    adaptive_null_move: true,
     /// Whether quiescence may skip a capture that leaves the standing eval
     /// a margin short of alpha with its piece counted as fully won.
-    pub delta_margin: bool,
+    delta_margin: true,
     /// Whether quiescence may skip a capture the swap prices as losing. The
     /// swap sees no pins and nothing beyond its square.
-    pub see_pruning: bool,
+    see_pruning: true,
     /// Whether a late quiet at a full width node is scouted shallower
     /// first and searched at full depth only when the scout beats alpha.
-    pub late_move_reductions: bool,
+    late_move_reductions: true,
     /// Whether the scout of a late quiet whose index reaches a floor rising
     /// with depth runs a ply shallower still. Rides on
     /// `late_move_reductions`.
-    pub deep_reductions: bool,
+    deep_reductions: true,
     /// Whether a late quiet at depth four and up is searched at all when
     /// the static evaluation stands a margin under beta. Rides on
     /// `late_move_reductions`.
-    pub late_move_pruning: bool,
+    late_move_pruning: true,
     /// Whether a late capture the swap prices as losing is scouted
     /// shallower as a late quiet is, by the table's amount alone. Rides on
     /// `late_move_reductions`.
-    pub losing_capture_reductions: bool,
+    losing_capture_reductions: true,
     /// Whether a quiet move at depths one to three is dropped when the
     /// static evaluation plus a margin a ply cannot reach alpha.
-    pub quiet_futility: bool,
+    quiet_futility: true,
     /// Whether a quiet move at depths one to three is dropped once the node
     /// has searched `LATE_MOVE_COUNT` moves a ply. Separate from
     /// `quiet_futility` so an ablation can tell the two apart.
-    pub late_move_count: bool,
+    late_move_count: true,
     /// Whether the late move reduction's amount is read off the table by
     /// depth and move index rather than being the flat ply. Rides on
     /// `late_move_reductions`.
-    pub reduction_table: bool,
+    reduction_table: true,
     /// Whether a node orders its quiet moves by the killers and the history
     /// table. Off in the reference, which keeps the pinned reference tree
     /// the one alpha-beta and the capture ordering produce.
@@ -566,7 +614,7 @@ pub struct SearchConfig {
     /// the same either way and only the tree moves. Under the default a
     /// shortcut fires against the window the parent's search order
     /// produced, so the default's move and score may move too.
-    pub move_memory: bool,
+    move_memory: true,
     /// Whether the deepening loop opens each iteration from
     /// `ASPIRATION_MIN_DEPTH` on at a window around the last one's score,
     /// widening the side that fails until the score lands inside.
@@ -575,17 +623,17 @@ pub struct SearchConfig {
     /// rather than what it answers, so the reference's pinned tree stays
     /// the control. Only the deepening loop reads it, so a search asked for
     /// a fixed depth opens full.
-    pub aspiration: bool,
+    aspiration: true,
     /// Whether a deep node whose table move stands a margin above every
     /// other move, shown by a half depth search with that move excluded,
     /// searches the table move a ply deeper.
-    pub singular_extensions: bool,
+    singular_extensions: true,
     /// Whether the search tells the move ordering what it played, so a
     /// quiet's history adds the continuation table's entry under the move
     /// that reached the node. Off, the table is never written or read and
     /// the history is the butterfly table alone. It does nothing with
     /// `move_memory` off.
-    pub continuation_history: bool,
+    continuation_history: true,
 }
 
 /// What to do with a draw tainted score: one stored by a search that read
@@ -685,43 +733,6 @@ impl Ablation {
 }
 
 impl SearchConfig {
-    /// The switches a run may name, each beside the function that turns it
-    /// off, in field order. A switch the table leaves out fails
-    /// `turning_every_switch_off_gives_the_reference`.
-    ///
-    /// `taint` is not among them: it is a policy with four values rather
-    /// than a switch, and `residuals` already takes it.
-    pub const SWITCHES: [(&'static str, TurnOff); 16] = [
-        ("reverse_futility", |config| config.reverse_futility = false),
-        ("null_move", |config| config.null_move = false),
-        ("adaptive_null_move", |config| {
-            config.adaptive_null_move = false
-        }),
-        ("delta_margin", |config| config.delta_margin = false),
-        ("see_pruning", |config| config.see_pruning = false),
-        ("late_move_reductions", |config| {
-            config.late_move_reductions = false
-        }),
-        ("deep_reductions", |config| config.deep_reductions = false),
-        ("late_move_pruning", |config| {
-            config.late_move_pruning = false
-        }),
-        ("losing_capture_reductions", |config| {
-            config.losing_capture_reductions = false
-        }),
-        ("quiet_futility", |config| config.quiet_futility = false),
-        ("late_move_count", |config| config.late_move_count = false),
-        ("reduction_table", |config| config.reduction_table = false),
-        ("move_memory", |config| config.move_memory = false),
-        ("aspiration", |config| config.aspiration = false),
-        ("singular_extensions", |config| {
-            config.singular_extensions = false
-        }),
-        ("continuation_history", |config| {
-            config.continuation_history = false
-        }),
-    ];
-
     /// The default with one switch off, or none for a name the table does
     /// not carry.
     pub fn without(name: &str) -> Option<Ablation> {
@@ -735,30 +746,6 @@ impl SearchConfig {
             also: None,
             config,
         })
-    }
-
-    /// The search with every shortcut off: what the exactness tests hold
-    /// the search to, and the side a shortcut is measured against.
-    pub const fn reference() -> Self {
-        Self {
-            taint: TaintPolicy::Refuse,
-            reverse_futility: false,
-            null_move: false,
-            adaptive_null_move: false,
-            delta_margin: false,
-            see_pruning: false,
-            late_move_reductions: false,
-            deep_reductions: false,
-            late_move_pruning: false,
-            losing_capture_reductions: false,
-            quiet_futility: false,
-            late_move_count: false,
-            reduction_table: false,
-            move_memory: false,
-            aspiration: false,
-            singular_extensions: false,
-            continuation_history: false,
-        }
     }
 
     /// The word the bench prints for the taint policy, and reads back with
@@ -786,36 +773,6 @@ impl SearchConfig {
             taint,
             ..Self::default()
         })
-    }
-}
-
-impl Default for SearchConfig {
-    /// What the engine plays with: every shortcut on, the memories on, and
-    /// the table trusted behind the fifty move guard. Trusting tainted
-    /// scores beat refusing them by +48 ±23 over 308 games at 5+0.05
-    /// (286c60b); refusing paid in shallower endgame search. The guard cost
-    /// nothing a match could see and covers the one regime where a wrong
-    /// cutoff provably loses.
-    fn default() -> Self {
-        Self {
-            taint: TaintPolicy::Rule50,
-            reverse_futility: true,
-            null_move: true,
-            adaptive_null_move: true,
-            delta_margin: true,
-            see_pruning: true,
-            late_move_reductions: true,
-            deep_reductions: true,
-            late_move_pruning: true,
-            losing_capture_reductions: true,
-            quiet_futility: true,
-            late_move_count: true,
-            reduction_table: true,
-            move_memory: true,
-            aspiration: true,
-            singular_extensions: true,
-            continuation_history: true,
-        }
     }
 }
 
@@ -858,8 +815,8 @@ mod switches {
     }
 
     /// Each row's name is the field its setter turns off, read out of the
-    /// derived `Debug`. Every other test takes the name from the table, so
-    /// a misspelt row would pass all of them.
+    /// derived `Debug`. The macro writes both from one identifier, and every
+    /// other test takes the name from the table it wrote.
     #[test]
     fn every_switch_names_the_field_its_setter_turns_off() {
         for (switch, turn_off) in SearchConfig::SWITCHES {
