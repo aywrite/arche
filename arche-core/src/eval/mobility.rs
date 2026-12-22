@@ -10,9 +10,10 @@
 
 #[cfg(test)]
 use super::weigh;
+use crate::bitboard::squares;
 #[cfg(test)]
 use crate::board::Board;
-use crate::board::{Position, knight_attacks, pawn_attacks, pop_lsb};
+use crate::board::{Position, knight_attacks, pawn_attacks};
 use crate::magic::MAGIC;
 use crate::misc::{Color, Piece};
 use crate::psqt::{eg_value, mg_value, pack};
@@ -112,30 +113,22 @@ pub(crate) fn counts_of<const KINDS: u8>(board: &Position, color: Color) -> [i32
     let magic = &MAGIC;
     let mut counts = [0; COUNTS];
     if counted(KINDS, 0) {
-        let mut knights = board.knights() & ours;
-        while knights != 0 {
-            let from = pop_lsb(&mut knights);
+        for from in squares(board.knights() & ours) {
             counts[0] += (knight_attacks(from) & scope).count_ones() as i32;
         }
     }
     if counted(KINDS, 1) {
-        let mut bishops = board.bishops() & ours;
-        while bishops != 0 {
-            let from = pop_lsb(&mut bishops);
+        for from in squares(board.bishops() & ours) {
             counts[1] += (magic.get_diagonal_move(from, occupied) & scope).count_ones() as i32;
         }
     }
     if counted(KINDS, 2) {
-        let mut rooks = board.rooks() & ours;
-        while rooks != 0 {
-            let from = pop_lsb(&mut rooks);
+        for from in squares(board.rooks() & ours) {
             counts[2] += (magic.get_straight_move(from, occupied) & scope).count_ones() as i32;
         }
     }
     if counted(KINDS, 3) {
-        let mut queens = board.queens() & ours;
-        while queens != 0 {
-            let from = pop_lsb(&mut queens);
+        for from in squares(board.queens() & ours) {
             let attacks =
                 magic.get_straight_move(from, occupied) | magic.get_diagonal_move(from, occupied);
             counts[3] += (attacks & scope).count_ones() as i32;

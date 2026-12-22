@@ -41,6 +41,7 @@
 //! `eval_counts_a_kind_exactly_when_its_weight_is_not_zero` pins.
 
 use crate::bench::Position;
+use crate::bitboard::squares;
 use crate::board::Board;
 use crate::engine::{AlphaBeta, SearchConfig};
 use crate::eval::{self, TOTAL_PHASE, factors};
@@ -142,10 +143,7 @@ impl Terms {
         // sign inside it and a sign outside it give the same integer
         let mover = board.active_color.sign();
         let mut coefficients = [0_i32; SLOTS];
-        let mut occupied = board.occupied();
-        while occupied != 0 {
-            let index = occupied.trailing_zeros() as u8;
-            occupied &= occupied - 1;
+        for index in squares(board.occupied()) {
             let Some((piece, color)) = board.get_piece_and_color_index(index) else {
                 continue;
             };
@@ -201,10 +199,7 @@ fn machine_of(board: &Board) -> i32 {
         return 0;
     }
     let mut pieces = Vec::new();
-    let mut occupied = board.occupied();
-    while occupied != 0 {
-        let index = occupied.trailing_zeros() as u8;
-        occupied &= occupied - 1;
+    for index in squares(board.occupied()) {
         if let Some((piece, color)) = board.get_piece_and_color_index(index) {
             pieces.push((index, piece, color));
         }
@@ -242,10 +237,7 @@ fn machine_of(board: &Board) -> i32 {
 /// can leave more on the board than the opening had.
 fn phase_of(board: &Board) -> i32 {
     let mut phase = 0;
-    let mut occupied = board.occupied();
-    while occupied != 0 {
-        let index = occupied.trailing_zeros() as u8;
-        occupied &= occupied - 1;
+    for index in squares(board.occupied()) {
         if let Some((piece, _)) = board.get_piece_and_color_index(index) {
             phase += eval::phase_weight(piece);
         }

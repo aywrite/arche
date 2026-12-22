@@ -10,6 +10,7 @@
 //! built on.
 
 use super::weigh;
+use crate::bitboard::squares;
 #[cfg(test)]
 use crate::board::Board;
 use crate::board::Position;
@@ -195,10 +196,8 @@ pub(crate) fn counts_of(board: &Position, color: Color) -> [i32; COUNTS] {
     let pawns = board.pawns();
     let (our_pawns, their_pawns) = (pawns & ours, pawns & theirs);
     let mut counts = [0; COUNTS];
-    let mut remaining = our_pawns;
-    while remaining != 0 {
-        let square = remaining.trailing_zeros() as usize;
-        remaining &= remaining - 1;
+    for square in squares(our_pawns) {
+        let square = square as usize;
         let relative = match color {
             Color::White => square / 8,
             Color::Black => 7 - square / 8,
