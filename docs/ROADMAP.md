@@ -584,7 +584,8 @@ of these again without saying what is different this time.
   tune/soft-bound-65), so the ratio says the old reasoning is stale and not that the line is
   in the wrong place. Both arms moved a flat line. Since 621ecab the line moves between 30%
   and 60% with the chosen move's share of the root's nodes, goes to 65% when the move
-  changes, and stays at 45% only where the root says nothing, so neither test resumes onto it; their pairs (65%: 77,236,380,242,65) are
+  changes, and stays at 45% only where the root says nothing (a move kept one or two depths
+  holds it to at least 55% and 50%, and one kept six or more to at most 42%), so neither test resumes onto it; their pairs (65%: 77,236,380,242,65) are
   against a baseline that no longer exists. The twentieth horizon was measured with the flat
   45% in place; the horizon now falls from 20 to 10 by move 60.
 - Declining the reverse futility cuts the pair term marks as riskiest. On 4.0 million fresh

@@ -3415,8 +3415,10 @@ impl AlphaBeta {
     }
 
     /// How the depth just completed spent its nodes at the root, for the
-    /// move it chose and the move the depth before chose.
-    fn root_nodes_for(&self, chosen: Play, before: Option<Play>) -> RootNodes {
+    /// move it chose, the move the depth before chose and how many depths
+    /// that depth had kept its move for.
+    fn root_nodes_for(&self, chosen: Play, before: Option<Play>, kept: u32) -> RootNodes {
+        let changed = before.is_some_and(|before| before != chosen);
         RootNodes {
             chosen: self
                 .root_nodes
@@ -3424,7 +3426,8 @@ impl AlphaBeta {
                 .find(|(play, _)| *play == chosen)
                 .map_or(0, |(_, nodes)| *nodes),
             total: self.root_nodes.iter().map(|(_, nodes)| nodes).sum(),
-            changed: before.is_some_and(|before| before != chosen),
+            changed,
+            kept: if before == Some(chosen) { kept + 1 } else { 0 },
         }
     }
 
@@ -3631,7 +3634,11 @@ impl Engine for AlphaBeta {
                         );
                         on_depth(depth, &result, pv, bound);
                         if bound == ScoreBound::Exact {
-                            last = Some(self.root_nodes_for(result.best_move, chosen));
+                            last = Some(self.root_nodes_for(
+                                result.best_move,
+                                chosen,
+                                last.map_or(0, |last| last.kept),
+                            ));
                             #[cfg(test)]
                             self.soft_lines.extend(last);
                             chosen = Some(result.best_move);
