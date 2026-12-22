@@ -966,39 +966,49 @@ fn pack_quiet(bonus: i32, place: usize) -> i32 {
 }
 
 /// Where the least key of `keys[t..len]` stands. The keys are distinct and
-/// the four after `len` are `i32::MAX`, so the vector reads past the run
-/// find nothing and the first equal lane is the one.
+/// the four after `len` are `i32::MAX`, so a lane that reads past the run
+/// never records a place, and the one lane whose least is the whole run's
+/// holds it.
 #[cfg(all(target_arch = "x86_64", target_feature = "sse4.1"))]
 #[inline(always)]
 fn least_from(keys: &[i32; QUIET_KEYS], t: usize, len: usize) -> usize {
     use core::arch::x86_64::{
-        __m128i, _mm_castsi128_ps, _mm_cmpeq_epi32, _mm_loadu_si128, _mm_min_epi32,
-        _mm_movemask_ps, _mm_set1_epi32, _mm_shuffle_epi32,
+        __m128i, _mm_add_epi32, _mm_blendv_epi8, _mm_castsi128_ps, _mm_cmpeq_epi32,
+        _mm_cmpgt_epi32, _mm_loadu_si128, _mm_min_epi32, _mm_movemask_ps, _mm_set1_epi32,
+        _mm_setr_epi32, _mm_shuffle_epi32, _mm_storeu_si128,
     };
     assert!(t < len && len + 4 <= QUIET_KEYS);
     // SAFETY: the build enables sse4.1, which the cfg on this function
-    // checks, and every load starts under `len`, whose four lanes the
-    // assert above keeps inside the array
+    // checks, every load starts under `len`, whose four lanes the assert
+    // above keeps inside the array, and the one store fills `places`, which
+    // is four lanes wide and needs no alignment
     unsafe {
         let at = |j: usize| _mm_loadu_si128(keys.as_ptr().add(j).cast::<__m128i>());
+        // each lane keeps its least key and where it stood, so the place
+        // comes out of the one pass rather than a second search for it
         let mut least = _mm_set1_epi32(i32::MAX);
+        let mut place = _mm_set1_epi32(0);
+        let first = t as i32;
+        let mut here = _mm_setr_epi32(first, first + 1, first + 2, first + 3);
+        let step = _mm_set1_epi32(4);
         let mut j = t;
         while j < len {
-            least = _mm_min_epi32(least, at(j));
+            let four = at(j);
+            let lower = _mm_cmpgt_epi32(least, four);
+            least = _mm_min_epi32(least, four);
+            place = _mm_blendv_epi8(place, here, lower);
+            here = _mm_add_epi32(here, step);
             j += 4;
         }
-        least = _mm_min_epi32(least, _mm_shuffle_epi32::<0b01_00_11_10>(least));
-        least = _mm_min_epi32(least, _mm_shuffle_epi32::<0b10_11_00_01>(least));
-        let mut j = t;
-        while j < len {
-            let mask = _mm_movemask_ps(_mm_castsi128_ps(_mm_cmpeq_epi32(at(j), least)));
-            if mask != 0 {
-                return j + mask.trailing_zeros() as usize;
-            }
-            j += 4;
-        }
+        let mut whole = _mm_min_epi32(least, _mm_shuffle_epi32::<0b01_00_11_10>(least));
+        whole = _mm_min_epi32(whole, _mm_shuffle_epi32::<0b10_11_00_01>(whole));
+        // the keys are distinct, so one lane holds the least
+        let lane = _mm_movemask_ps(_mm_castsi128_ps(_mm_cmpeq_epi32(least, whole))).trailing_zeros()
+            as usize;
+        let mut places = [0i32; 4];
+        _mm_storeu_si128(places.as_mut_ptr().cast::<__m128i>(), place);
+        places[lane & 3] as usize
     }
-    unreachable!("the least key was not found again")
 }
 
 #[cfg(not(all(target_arch = "x86_64", target_feature = "sse4.1")))]
