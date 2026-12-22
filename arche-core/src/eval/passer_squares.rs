@@ -10,6 +10,7 @@
 //! at the leaf.
 
 use super::pawn_structure;
+use crate::bitboard::squares;
 #[cfg(test)]
 use crate::board::Board;
 use crate::board::{Position, king_attacks, knight_attacks};
@@ -164,10 +165,7 @@ pub(crate) fn counts_of(board: &Position, color: Color) -> [i32; COUNTS] {
     let occupied = board.occupied();
     let own_king = board.king_index(color);
     let their_king = board.king_index(other);
-    let mut passers = read_passers(board, color);
-    while passers != 0 {
-        let square = passers.trailing_zeros() as u8;
-        passers &= passers - 1;
+    for square in squares(read_passers(board, color)) {
         let (relative, stop, queen) = match color {
             Color::White => (usize::from(square / 8), square + 8, 56 + square % 8),
             Color::Black => (7 - usize::from(square / 8), square - 8, square % 8),
@@ -215,14 +213,12 @@ fn stop_attacked(board: &Position, stop: u8, by: Color, occupied: u64) -> bool {
 /// One side's passers' squares as a packed pair: [`counts_of`] weighed, a
 /// passer at a time, so the leaf builds no count array.
 #[inline]
-fn side_score(board: &Position, color: Color, mut passers: u64, occupied: u64) -> i32 {
+fn side_score(board: &Position, color: Color, passers: u64, occupied: u64) -> i32 {
     let other = !color;
     let own_king = board.king_index(color);
     let their_king = board.king_index(other);
     let mut score = 0;
-    while passers != 0 {
-        let square = passers.trailing_zeros() as u8;
-        passers &= passers - 1;
+    for square in squares(passers) {
         let (relative, stop, queen) = match color {
             Color::White => (usize::from(square / 8), square + 8, 56 + square % 8),
             Color::Black => (7 - usize::from(square / 8), square - 8, square % 8),
