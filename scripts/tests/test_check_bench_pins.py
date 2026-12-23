@@ -239,6 +239,7 @@ class TestAcknowledged:
                 "fceaf76",
                 "c2c8414",
                 "006239b",
+                "bae93e6",
             ]
         )
 

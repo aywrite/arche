@@ -838,7 +838,7 @@ mod tests {
                 ("ruy lopez", 412_971),
                 ("kiwipete", 1_322_201),
                 ("perft 4", 1_365_500),
-                ("promotions", 960_783),
+                ("promotions", 960_876),
                 ("middlegame", 470_620),
                 ("sharp middlegame", 512_472),
                 ("bratko kopec 1", 11_568),
