@@ -450,7 +450,9 @@ ledger's, read at the first visit, and print `-` on a node decision. `gap`
 is how far the decision's own bound cleared its window, zero at the bound:
 for a trusted scout the alpha less its fail soft score, for the null move
 the pass's score less beta, and for reverse futility the margin's floor
-less beta. A skip searched nothing and prints `-`. Every skip at
+less beta. A search that passed a move over answers its bound and no
+further, so a zero there can also mean that how far was not established. A
+skip searched nothing and prints `-`. Every skip at
 depth four and up has an `eval_beta` at or under minus the skip's margin by
 construction. `answered` is, for a node decision, what answered the node once it
 was inverted. `visits` is how often the forced search met the address, and a

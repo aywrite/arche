@@ -13,8 +13,8 @@
 //! Nothing outside names the entry, its bound, the sixteen byte packing or
 //! the form a score is stored in. An entry must name a play, so a cutoff
 //! no move can be attributed to (null move pruning, a static cutoff) has
-//! nowhere to go yet; a node no move raised alpha at names the move that
-//! came closest (`record_ceiling`).
+//! nowhere to go yet; a node no move raised alpha at names the first
+//! move that came closest (`record_ceiling`).
 
 use crate::board::{Board, Position};
 use crate::eval::TOTAL_PHASE;
@@ -1157,8 +1157,8 @@ impl TranspositionTable {
     }
 
     /// Every move here fell short of the window: the score is a ceiling,
-    /// and the move is the one that came closest, worth trying first next
-    /// time though it proved nothing.
+    /// and the move is the first of those that came closest, worth trying
+    /// first next time though it proved nothing.
     #[must_use]
     pub fn record_ceiling(
         &mut self,

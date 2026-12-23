@@ -208,6 +208,9 @@ pub(crate) struct FailSoft {
     best: Score,
     best_move: Option<Play>,
     taint: Taint,
+    /// Whether a move was passed over unsearched, which leaves `best` short
+    /// of what the search knows of the moves: see `settled`.
+    passed_over: bool,
 }
 
 /// What a searched move did to the bounds.
@@ -234,6 +237,7 @@ impl FailSoft {
             best: Score::MIN + 1,
             best_move: None,
             taint,
+            passed_over: false,
         }
     }
 
@@ -275,6 +279,19 @@ impl FailSoft {
             return Reached::Alpha;
         }
         Reached::Neither
+    }
+
+    /// The score the moves settled, once none is left. The best of the moves
+    /// searched is a ceiling only over those. A move passed over was judged
+    /// unable to beat alpha and nothing tighter, so with `raised` a search
+    /// that passed one over answers no lower than alpha.
+    #[inline(always)]
+    fn settled(&self, raised: bool) -> Score {
+        if raised && self.passed_over {
+            self.best.max(self.alpha)
+        } else {
+            self.best
+        }
     }
 
     /// Whether a move raised alpha: the answer is then a score or a floor
@@ -643,6 +660,10 @@ search_config! {
     /// the history is the butterfly table alone. It does nothing with
     /// `move_memory` off.
     continuation_history: true,
+    /// Whether a node or a capture search that passed a move over answers,
+    /// and stores, a ceiling no lower than alpha. Off, it answers with the
+    /// best of the moves it searched, which says nothing of the others.
+    pruned_ceilings: true,
 }
 
 /// What to do with a draw tainted score: one stored by a search that read
@@ -2146,6 +2167,7 @@ impl AlphaBeta {
                     kept += usize::from(keep);
                 }
                 if kept < captures {
+                    answer.passed_over = true;
                     let len = moves.len();
                     moves.copy_within(captures..len, kept);
                     moves.truncate(len - (captures - kept));
@@ -2171,11 +2193,13 @@ impl AlphaBeta {
                 if !is_mate(answer.alpha) && m.promote.is_none() {
                     if self.config.delta_margin && short_of_alpha(standing, captured, answer.alpha)
                     {
+                        answer.passed_over = true;
                         continue;
                     }
                     // every capture behind the front is one the swap priced
                     // as losing
                     if self.config.see_pruning && i >= front {
+                        answer.passed_over = true;
                         continue;
                     }
                 }
@@ -2203,7 +2227,9 @@ impl AlphaBeta {
             return Ok(Value::mated(self.board.line_ply));
         }
 
-        let value = answer.taint.stamp(answer.best);
+        let value = answer
+            .taint
+            .stamp(answer.settled(self.config.pruned_ceilings));
         if let Some(play) = answer.best_move {
             self.store_answer(
                 play,
@@ -2949,8 +2975,9 @@ impl AlphaBeta {
 
     /// A node's answer to the table, when the taint policy allows: the
     /// best move with its score where a move raised alpha, and as a
-    /// ceiling where none did, the move beside it then being only the one
-    /// that came closest.
+    /// ceiling where none did, the move beside it then being only the first
+    /// of those that came closest. Many tie at alpha: a child that passed a
+    /// move over answers the bound itself.
     fn store_answer(
         &mut self,
         play: Play,
@@ -3208,6 +3235,7 @@ impl AlphaBeta {
                 if let Some(past) =
                     self.order_quiets_at(moves, i, &mut quiets, &node, Some(&mut rules))
                 {
+                    node.answer.passed_over = true;
                     next = past;
                     continue;
                 }
@@ -3226,6 +3254,7 @@ impl AlphaBeta {
                 let losing = i >= len - quiets.losing;
                 let decision = self.late_move_decision(&node, &mut rules, moves, m, losing);
                 if let Decision::Skip = decision {
+                    node.answer.passed_over = true;
                     continue;
                 }
                 let Some(value) = self.search_child(
@@ -3289,7 +3318,8 @@ impl AlphaBeta {
             .answer
             .best_move
             .expect("a legal move was found, so one of them is best");
-        let value = node.answer.taint.stamp(node.answer.best);
+        let settled = node.answer.settled(self.config.pruned_ceilings);
+        let value = node.answer.taint.stamp(settled);
         if excluded.is_none() {
             self.store_answer(play, value, depth, node.answer.raised_alpha(), static_eval);
         }

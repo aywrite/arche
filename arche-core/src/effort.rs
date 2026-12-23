@@ -1062,17 +1062,18 @@ mod tests {
     }
 
     /// Why the cost columns are not derivable from the outcome. Quiet
-    /// futility decides at `SHALLOW_MAX_DEPTH` and under, so above that the
-    /// two sides hold the same nodes and the tree the rule removed sits
-    /// under them: those rows read `both` and the effort still moved. Only
-    /// those depths are read, since below them a parted side is the
-    /// instrument working.
+    /// futility decides at `SHALLOW_MAX_DEPTH` and under, so above that most
+    /// nodes stand on both sides and the tree the rule removed sits under
+    /// them: those rows read `both` and the effort still moved. Not all of
+    /// them do, since a node that passed a move over answers alpha, and what
+    /// it answers moves the windows above it. Only those depths are read,
+    /// since below them a parted side is the instrument working.
     #[test]
     fn a_rule_can_move_effort_without_moving_a_node() {
         let report = run(
             &suite(),
             None,
-            4,
+            5,
             1,
             DEFAULT_CAP,
             ablation("quiet_futility"),
@@ -1083,15 +1084,16 @@ mod tests {
             .iter()
             .filter(|row| row.depth > crate::late_move::SHALLOW_MAX_DEPTH)
             .collect();
-        // without this the three below hold over an empty set
+        // without this the two below would fail for want of a row
         assert!(
             !above.is_empty(),
             "no row above the depths the rule decides at"
         );
-        assert!(above.iter().all(|row| row.outcome == Outcome::Both));
         assert!(
-            above.iter().any(|row| row.delta() != 0),
-            "the switch moved no effort either"
+            above
+                .iter()
+                .any(|row| row.outcome == Outcome::Both && row.delta() != 0),
+            "the switch moved no effort at a node both sides hold"
         );
         assert!(report.positions.iter().any(|p| p.nodes_on < p.nodes_off));
     }

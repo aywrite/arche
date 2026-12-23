@@ -571,15 +571,16 @@ mod tests {
         assert_eq!(column("score"), position.score.to_string());
         assert_eq!(column("refused"), position.refused_cutoffs.to_string());
 
-        // a ply deeper than the refusing run: at seven, once the passed pawn
-        // squares were scored, the test rank's tree met no tainted entry to
-        // trust
+        // two plies deeper than the refusing run: at seven, once the passed
+        // pawn squares were scored, the test rank's tree met no tainted entry
+        // to trust, and at eight once a pruned node answered no lower than
+        // alpha
         let trusting = SearchConfig::with_taint("trust").expect("trust is a policy");
-        let trusted = run_suite(&suite, 8, 1 << 20, trusting);
+        let trusted = run_suite(&suite, 9, 1 << 20, trusting);
         assert!(
             trusted
                 .to_string()
-                .starts_with("bench depth 8 hash 1MB positions 1 taint trust\n")
+                .starts_with("bench depth 9 hash 1MB positions 1 taint trust\n")
         );
         assert_eq!(trusted.positions[0].refused_cutoffs, 0);
         assert!(trusted.positions[0].tainted_cutoffs > 0);
@@ -616,8 +617,8 @@ mod tests {
             ],
             [
                 [182_505, 7_085, 22_788, 535, 0, 287, 0],
-                [9_776, 760, 2_519, 57, 28, 0, 0],
-                [12_449, 999, 3_256, 3, 0, 0, 32],
+                [12_357, 844, 3_336, 68, 20, 0, 0],
+                [13_899, 956, 3_614, 2, 0, 0, 28],
             ],
             "nodes, cutoffs, stores, tainted, tcuts, refused, skipped"
         );
@@ -833,24 +834,24 @@ mod tests {
         assert_eq!(
             counted,
             vec![
-                ("start", 380_394),
-                ("italian", 1_039_631),
-                ("ruy lopez", 412_971),
-                ("kiwipete", 1_322_201),
-                ("perft 4", 1_365_500),
-                ("promotions", 960_876),
-                ("middlegame", 470_620),
-                ("sharp middlegame", 512_472),
-                ("bratko kopec 1", 11_568),
-                ("wac 4", 1_516),
-                ("rook and pawns", 202_787),
-                ("tarrasch", 121_447),
-                ("lucena", 237_975),
-                ("philidor", 197_384),
-                ("minor endgame", 120_696),
-                ("queen endgame", 316_185),
-                ("king and pawn", 33_528),
-                ("trebuchet", 32_012),
+                ("start", 464_384),
+                ("italian", 748_738),
+                ("ruy lopez", 358_689),
+                ("kiwipete", 1_262_631),
+                ("perft 4", 1_655_798),
+                ("promotions", 1_283_494),
+                ("middlegame", 623_040),
+                ("sharp middlegame", 625_885),
+                ("bratko kopec 1", 11_549),
+                ("wac 4", 1_539),
+                ("rook and pawns", 213_195),
+                ("tarrasch", 170_409),
+                ("lucena", 367_794),
+                ("philidor", 195_475),
+                ("minor endgame", 178_370),
+                ("queen endgame", 410_563),
+                ("king and pawn", 43_677),
+                ("trebuchet", 29_265),
             ]
         );
     }

@@ -23,7 +23,7 @@ mod search {
     };
     use crate::limits::{Clock, FIRST_DEPTH_NODES, RootNodes};
     use crate::misc::{Color, Piece};
-    use crate::transposition::Floor;
+    use crate::transposition::{Floor, Probe};
     use pretty_assertions::assert_eq;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -845,7 +845,9 @@ mod search {
             panic!("an unlimited search aborted");
         };
         assert_eq!(e.nodes, 1);
-        assert_eq!(value, Value::clean(standing));
+        // the ceiling is alpha: all the search knows of the capture is that
+        // it was judged short of it
+        assert_eq!(value, Value::clean(alpha));
 
         // at the edge the capture is searched
         let mut e = engine(Board::from_fen(fen).unwrap());
@@ -924,6 +926,41 @@ mod search {
         let (skipped, value) = quiet_nodes(e);
         assert_eq!(skipped, 1);
         assert_eq!(value, Value::clean(standing));
+    }
+
+    /// A capture search that dropped a capture under alpha answers alpha: it
+    /// knows its stand pat and that the capture was judged short of alpha,
+    /// and no more. With the switch off it answers the stand pat, and so
+    /// does a search with nothing to drop.
+    #[test]
+    fn a_capture_search_that_dropped_a_capture_answers_no_lower_than_alpha() {
+        let losing = "7k/8/8/3p4/R3p3/8/8/7K w - - 0 1";
+        let quiet = "7k/8/8/3p4/R7/8/8/7K w - - 0 1";
+        for (fen, raised, over) in [(losing, true, 50), (losing, false, 0), (quiet, true, 0)] {
+            let mut e = skipping(Board::from_fen(fen).unwrap());
+            e.config.pruned_ceilings = raised;
+            let standing = e.eval();
+            let Ok(value) = e.quiescence(standing + 50, standing + 51) else {
+                panic!("an unlimited search aborted");
+            };
+            assert_eq!(e.nodes, 1, "{fen}: the capture was searched");
+            assert_eq!(value, Value::clean(standing + over), "{fen} {raised}");
+        }
+    }
+
+    /// The same where the loop drops the capture on the delta margin, which
+    /// it does under a mate beta: the filter before the order is not asked
+    /// there.
+    #[test]
+    fn a_capture_dropped_by_the_loop_under_a_mate_beta_answers_alpha() {
+        let fen = "7k/8/8/8/R3p3/8/8/7K w - - 0 1";
+        let mut e = engine(Board::from_fen(fen).unwrap());
+        let alpha = e.eval() + 2_000;
+        let Ok(value) = e.quiescence(alpha, 29_500) else {
+            panic!("an unlimited search aborted");
+        };
+        assert_eq!(e.nodes, 1, "the capture was searched");
+        assert_eq!(value, Value::clean(alpha));
     }
 
     #[test]
@@ -2874,6 +2911,41 @@ mod search {
         );
     }
 
+    /// A node that passed quiet moves over under alpha answers alpha and
+    /// stores it as its ceiling, at the deep skip's depth and at the shallow
+    /// rules'. The entry then refuses the window a point lower, where the
+    /// moves passed over were never judged. With the switch off the best
+    /// searched move answers for them, and the entry cuts there.
+    #[test]
+    fn a_node_that_passed_a_move_over_stores_a_ceiling_no_lower_than_alpha() {
+        // with the memories on and quiet futility answering after the first
+        // move, the rest of the quiet run is dropped whole. Without them the
+        // loop passes its moves over one by one
+        for (depth, memory) in [(2, false), (2, true), (4, false)] {
+            for raised in [true, false] {
+                let mut e = pruning(Board::from_fen(fens::A_CAPTURE_AND_QUIETS).unwrap());
+                e.config.move_memory = memory;
+                e.config.quiet_futility = memory;
+                e.config.late_move_count = true;
+                e.config.pruned_ceilings = raised;
+                let alpha = e.eval() + 2_000;
+                let Ok(value) =
+                    e.alpha_beta(alpha, alpha + 1, depth, true, RootBounds::Neither, None)
+                else {
+                    panic!("an unlimited search aborted");
+                };
+                assert_eq!(value.score == alpha, raised, "depth {depth}: {value:?}");
+                assert!(value.score <= alpha, "depth {depth}: {value:?}");
+                let (probe, _) = e.probe(alpha - 1, alpha, depth);
+                assert_eq!(
+                    matches!(probe, Probe::Cut(_)),
+                    !raised,
+                    "depth {depth}: {probe:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_node_that_skips_its_dead_quiets_still_answers_from_the_front() {
         // a skipped move can lower a node's answer and never raise it, so
@@ -4164,6 +4236,9 @@ mod reductions {
             (forced::Kind::NullMove, 7),
         ] {
             let mut e = deciding(SHARP_MIDDLEGAME, kind, depth);
+            // on, the pass's child passed a move over and answers its bound,
+            // which leaves no gap to read
+            e.config.pruned_ceilings = false;
             let beta = crate::eval::eval(&e.board) - 600;
             let answer = e.shortcuts(
                 beta - 1,
@@ -4483,6 +4558,22 @@ mod fail_soft {
         low.stand_pat(-80);
         assert_eq!((low.best, low.alpha, low.searched), (-80, -50, 0));
         assert!(!low.raised_alpha());
+    }
+
+    /// With a move passed over the moves settle no lower than alpha, risen
+    /// or not, and without one, or with the switch off, they settle on the
+    /// best of those searched.
+    #[test]
+    fn a_move_passed_over_settles_the_answer_no_lower_than_alpha() {
+        let m = any_move();
+        let mut answer = open(-50, 50, RootBounds::Neither);
+        answer.absorb(&m, Value::clean(-80));
+        assert_eq!((answer.settled(true), answer.settled(false)), (-80, -80));
+        answer.passed_over = true;
+        assert_eq!((answer.settled(true), answer.settled(false)), (-50, -80));
+        assert!(!answer.raised_alpha(), "still a ceiling");
+        answer.absorb(&m, Value::clean(10));
+        assert_eq!((answer.settled(true), answer.settled(false)), (10, 10));
     }
 
     /// A fresh answer has searched nothing until a move is absorbed, and
