@@ -420,10 +420,7 @@ impl Report {
 
     /// Every summary the run has, shallowest depth first.
     pub fn summaries(&self) -> Vec<Summary> {
-        let mut depths: Vec<u8> = self.rows.iter().map(|row| row.event.depth).collect();
-        depths.sort_unstable();
-        depths.dedup();
-        depths
+        recorder::depths(self.rows.iter().map(|row| row.event.depth))
             .into_iter()
             .filter_map(|depth| self.summary(depth))
             .collect()
@@ -457,17 +454,17 @@ fn cell(band: Band) -> String {
 /// in it.
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "reductions depth {} every {}", self.depth, self.every)?;
-        if self.cap != recorder::DEFAULT_CAP {
-            write!(f, " cap {}", self.cap)?;
-        }
-        // the bench's own suite reads as absent, the way the cap does. A
-        // run over another suite says so, since a threshold chosen on one
+        // a run over another suite says so, since a threshold chosen on one
         // set of positions and read back on the same set has checked
         // nothing
-        if let Some(suite) = &self.suite {
-            write!(f, " epd {}", suite)?;
-        }
+        recorder::write_settings(
+            f,
+            "reductions",
+            self.depth,
+            self.every,
+            self.cap,
+            self.suite.as_deref(),
+        )?;
         write!(
             f,
             " positions {} events {} records {}",
