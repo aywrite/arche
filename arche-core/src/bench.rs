@@ -616,8 +616,8 @@ mod tests {
             ],
             [
                 [182_505, 7_085, 22_788, 535, 0, 287, 0],
-                [9_776, 760, 2_519, 57, 28, 0, 0],
-                [12_449, 999, 3_256, 3, 0, 0, 32],
+                [9_789, 760, 2_519, 57, 28, 0, 0],
+                [12_460, 999, 3_256, 3, 0, 0, 32],
             ],
             "nodes, cutoffs, stores, tainted, tcuts, refused, skipped"
         );
@@ -843,12 +843,12 @@ mod tests {
                 ("sharp middlegame", 512_472),
                 ("bratko kopec 1", 11_568),
                 ("wac 4", 1_516),
-                ("rook and pawns", 202_787),
-                ("tarrasch", 121_447),
-                ("lucena", 237_975),
-                ("philidor", 197_384),
-                ("minor endgame", 120_696),
-                ("queen endgame", 316_185),
+                ("rook and pawns", 206_088),
+                ("tarrasch", 122_522),
+                ("lucena", 238_316),
+                ("philidor", 198_641),
+                ("minor endgame", 172_590),
+                ("queen endgame", 316_486),
                 ("king and pawn", 33_528),
                 ("trebuchet", 32_012),
             ]
