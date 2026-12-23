@@ -189,6 +189,7 @@ mod search {
             TABLE_BYTES,
             SearchConfig {
                 move_memory: true,
+                continuation_history: true,
                 ..SearchConfig::reference()
             },
         )
@@ -569,6 +570,23 @@ mod search {
             panic!("an unlimited search aborted");
         };
         assert_eq!(value.score, exact.score);
+    }
+
+    #[test]
+    fn a_proof_carries_the_taint_of_the_scout_that_asked_for_it() {
+        // the probe and the proof read no draw here, so a taint in the
+        // answer can only be the scout's
+        let mut e = reference(Board::from_fen("8/8/8/8/8/8/2k4P/K7 w - - 0 1").unwrap());
+        let m = play_named(&e.board, "h2h4");
+        assert!(e.board.make_move(&m));
+        for scout in [Value::clean(0), Value::tainted(0)] {
+            // the lowest alpha there is, which the probe beats
+            let (alpha, beta) = (Score::MIN + 2, Score::MAX);
+            let Ok(value) = e.windowed_rest(scout, alpha, beta, 3, 1, RootBounds::Neither) else {
+                panic!("an unlimited search aborted");
+            };
+            assert_eq!(value.tainted, scout.tainted);
+        }
     }
 
     #[test]
@@ -1259,6 +1277,30 @@ mod search {
                 e.nodes
             );
         }
+    }
+
+    #[test]
+    fn an_answer_from_the_depth_before_reports_the_tables_fill_now() {
+        // a table small enough for a few hundred nodes to move the figure.
+        // Under some of these budgets the iteration stops before it has a
+        // move, and the depth before answers with what the table holds now
+        let mut stale = 0;
+        for limit in (50..6_000).step_by(97) {
+            let mut e = AlphaBeta::with_table_bytes(Board::new(), 64 * 1024);
+            let options = SearchParameters::new(None, nodes_only(limit));
+            let mut reported = (0, 0);
+            let outcome = e.iterative_deepening_search(options, |_, result, _, _| {
+                reported = (result.nodes, result.hashfull)
+            });
+            let SearchOutcome::Aborted(Some(result)) = outcome else {
+                panic!("expected a move under a budget of {limit}, got {outcome:?}")
+            };
+            if reported.0 + e.nodes == limit {
+                assert_eq!(result.hashfull, e.transpositions.hashfull(), "{limit}");
+                stale += usize::from(reported.1 != result.hashfull);
+            }
+        }
+        assert!(stale > 0, "no budget moved the fill past the last report");
     }
 
     #[test]
@@ -3800,6 +3842,7 @@ mod reductions {
     use crate::board::fens::SHARP_MIDDLEGAME;
     use crate::census::Table;
     use crate::engine::{AlphaBeta, Board, Decision, FailSoft, Node, RootBounds, Score};
+    use crate::forced;
     use crate::late_move;
     use crate::play::Play;
     use crate::recorder::{Sampler, Window};
@@ -3903,6 +3946,72 @@ mod reductions {
         assert_eq!(row.reduction, 1);
     }
 
+    /// The gap of the one decision of a kind the engine was armed for.
+    fn the_gap(e: &mut AlphaBeta) -> i32 {
+        let sampled = e
+            .disarm_forced()
+            .and_then(|arm| arm.sampler)
+            .expect("the instrument was armed")
+            .drain();
+        assert_eq!(sampled.taken.len(), 1);
+        sampled.taken[0].gap.expect("the decision read a bound")
+    }
+
+    /// An engine sampling the decisions of one kind taken at `from` plies
+    /// and up.
+    fn deciding(fen: &str, kind: forced::Kind, from: u8) -> AlphaBeta {
+        let mut e = AlphaBeta::with_table_bytes(Board::from_fen(fen).unwrap(), TABLE_BYTES);
+        let kinds = forced::Kinds::of(&[kind]);
+        e.arm_forced(forced::Arm::recording(Sampler::every(1), kinds, from, 0));
+        e
+    }
+
+    /// The forced instrument's gap is how far the answer cleared the bound
+    /// the decision was read against: alpha for a trusted scout, beta for
+    /// the two shortcuts.
+    #[test]
+    fn a_forced_rows_gap_is_how_far_the_answer_cleared_its_bound() {
+        let mut e = deciding(SHARP_MIDDLEGAME, forced::Kind::TrustedScout, 3);
+        let (m, _) = quiets(&e);
+        let staged = staged(&e, &m, 5, None);
+        assert!(e.board.make_move(&m));
+        let (alpha, beta): (Score, Score) = (5000, 5001);
+        let Ok(scout) = e.windowed(alpha, beta, 3, &staging(1, staged), RootBounds::Neither) else {
+            panic!("an unlimited search aborted");
+        };
+        assert!(scout.score < alpha, "the scout did not fail low");
+        assert_eq!(the_gap(&mut e), i32::from(alpha) - i32::from(scout.score));
+
+        // the margin is off at depth seven, where the pass is on
+        for (kind, depth) in [
+            (forced::Kind::ReverseFutility, 3),
+            (forced::Kind::NullMove, 7),
+        ] {
+            let mut e = deciding(SHARP_MIDDLEGAME, kind, depth);
+            let beta = crate::eval::eval(&e.board) - 600;
+            let answer = e.shortcuts(
+                beta - 1,
+                beta,
+                depth,
+                false,
+                true,
+                RootBounds::Neither,
+                &mut Taint::default(),
+                &mut None,
+            );
+            let Ok(Some(value)) = answer else {
+                panic!("the {} did not answer", kind.word());
+            };
+            assert!(value.score > beta, "{}", kind.word());
+            assert_eq!(
+                the_gap(&mut e),
+                i32::from(value.score) - i32::from(beta),
+                "{}",
+                kind.word()
+            );
+        }
+    }
+
     /// A skipped move is recorded against the bounds as the move is
     /// reached: alpha as a move before it raised it, not the alpha the node
     /// opened with.
@@ -3959,6 +4068,41 @@ mod reductions {
         let staged = staged(&e, &m, 5, Some(0));
         assert_eq!(staged.features.history, -16);
         assert_eq!(staged.features.history_max, 0);
+    }
+
+    /// The ledger describes quiet moves, so a reduced losing capture is
+    /// not staged for it.
+    #[test]
+    fn a_reduced_losing_capture_is_not_staged() {
+        let mut e = engine(SHARP_MIDDLEGAME);
+        let (quiet, _) = quiets(&e);
+        let moves = e.board.generate_moves();
+        let capture = *moves
+            .iter()
+            .find(|m| m.capture.is_some())
+            .expect("a capture");
+        let node = Node::open(
+            3,
+            false,
+            Some(0),
+            Table::Miss,
+            0,
+            None,
+            FailSoft::open(0, 1, RootBounds::Neither, Taint::default()),
+        );
+        let mut rules = late_move::Rules::new(&e.deciding(), &node, None);
+        assert!(
+            e.stage_scout(&node, &mut rules, &moves, &quiet, 1)
+                .is_some()
+        );
+        assert!(
+            e.stage_scout(&node, &mut rules, &moves, &quiet, 0)
+                .is_none()
+        );
+        assert!(
+            e.stage_scout(&node, &mut rules, &moves, &capture, 1)
+                .is_none()
+        );
     }
 
     /// The reduction column reads what `windowed` was handed.

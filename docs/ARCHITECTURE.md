@@ -21,9 +21,10 @@ The board is represented using bitboards: one 64 bit integer per piece type
 and one per colour, with one bit per square. The search is alpha beta with
 iterative deepening, quiescence search and a transposition table. Evaluation
 is material plus piece square tables, tapered between middlegame and endgame,
-plus five terms counted at the leaf (piece mobility, king safety, pawn
-structure, the king attack zone and the tempo), plus an untapered
-factorization machine term over every pair of pieces.
+plus six terms counted at the leaf (piece mobility, king safety, pawn
+structure, the squares in front of a passed pawn, the king attack zone and
+the tempo), plus an untapered factorization machine term over every pair of
+pieces.
 
 ## Code map: arche-core
 
@@ -107,7 +108,9 @@ factorization machine term over every pair of pieces.
 - **limits.rs**: When to stop searching. A clock, a node budget, a soft
   line past which no new depth begins, set from how much of the last
   depth's nodes went to the chosen move, and a stop flag shared with the
-  interface thread. The flag is read in the same place as the clock,
+  interface thread. On a game clock the soft line is a part of the move's
+  share, and a depth already begun may run on past the share to a harder
+  limit. The flag is read in the same place as the clock,
   roughly every three thousand nodes.
 - **value.rs**: A score plus a taint bit recording whether it depended on
   a repetition or fifty move draw somewhere down its line. Such a score is
@@ -153,9 +156,10 @@ factorization machine term over every pair of pieces.
     repository; the `machine-test` feature swaps in a seeded rank 8 table so
     the tests check the term on a table no fit chose.
   - **cache.rs**: The direct mapped cache the remembered terms are kept in,
-    holding a score under the whole of its key. The searcher has two: one
+    holding a value under the whole of its key. The searcher has three: one
     under the shelter's key holding the shelter and the pawn structure
-    added, and one under the pawn key holding the pawn structure alone.
+    added, and two under the pawn key, holding the pawn structure alone and
+    the set of passed pawns.
   - **mobility.rs**: How many squares each side's pieces cover. Read at every
     leaf and not remembered, since a piece that moves changes what every
     slider looking through its square sees.
@@ -170,6 +174,10 @@ factorization machine term over every pair of pieces.
     table of its own under the pawn key alone, which is asked only when the
     shelter's entry misses: it reads neither king, so a king move that
     misses the shelter's entry still finds it there.
+  - **passer_squares.rs**: What stands around a passed pawn from the fourth
+    rank on: how far each king is from its stop and queening squares, and
+    whether the way is taken, attacked or clear. It reads the pieces, so it
+    is scored at every leaf. Which pawns are passed is remembered.
   - **king_attack.rs**: How many squares of the enemy king's ring each side's
     knights, bishops, rooks and queens attack, off the same attack sets
     mobility walks but with nothing taken out of them. Read at every leaf and

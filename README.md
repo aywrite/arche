@@ -14,15 +14,14 @@ boards. The search is alpha beta with a transposition table, iterative deepening
 search, principal variation search, aspiration windows at the root, reverse futility pruning, a
 null move pass, late move reductions and pruning off a margin under beta, quiet futility
 pruning and a late move count at the shallowest three depths, and the check and singular
-extensions. Captures are ordered by what a
-static exchange evaluation says the swap wins, with
-MVV-LVA breaking the ties between the ones it prices alike, and the quiet moves by the ones that
-have cut off before. Evaluation is material, piece square tables, piece mobility, the
-pawns standing in front of each king, pawn structure, and the squares around each king the
-enemy pieces attack, and a tempo for the side to move, tapered between a middlegame and an
-endgame score, plus a factorization machine term that prices every pair of pieces on the
-board. The tables, the leaf terms and the pair term were fitted to the engine's own games;
-the material values are hand set.
+extensions. Captures are ordered by what a static exchange evaluation says the swap wins, with
+MVV-LVA breaking the ties between the ones it prices alike, and the quiet moves by the ones
+that have cut off before. Evaluation is material, piece square tables, piece mobility, the
+pawns standing in front of each king, pawn structure, the squares in front of each passed pawn,
+the squares around each king the enemy pieces attack, and a tempo for the side to move, tapered
+between a middlegame and an endgame score, plus a factorization machine term that prices every
+pair of pieces on the board. The tables, the leaf terms and the pair term were fitted to the
+engine's own games; the material values are hand set.
 
 ### Background
 

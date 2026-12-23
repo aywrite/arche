@@ -221,8 +221,8 @@ Each row is `depth window index searched generated history history_max killer
 tt eval_beta alpha_gap alpha scout cost reference label reduction fen`. `depth`
 is the reducing node's, its check extension included. `index`, `searched`,
 `generated`, `history`, `history_max` and `tt` are the census's columns, read
-at the decision; `history_max` is read once at the node's first gated or staged
-move and held, as the gate holds it. `killer` says whether the move stood in a
+at the decision; `history_max` is read once, at the first move of the node the
+ledger records, and held. `killer` says whether the move stood in a
 killer slot. `eval_beta` and `alpha_gap` are the node's static evaluation
 against its two bounds, computed at record time for kept events alone. `alpha`
 is the bound the scout was asked about, `scout` is `low`, `high` or `skipped`,
@@ -452,12 +452,12 @@ met, rows whose root move changed) and a line per root with what the default
 answered there and the root's id last.
 
 Every kept decision costs a search of its root, so the default rate is one
-decision in 100,000. On the bench that inverts 22 decisions at depth nine and
-moves no root, and 144 at depth eleven, moving two, which is too few to read a
-rate from. A reading at depth nine asks for something nearer `every 300`. What
-a changed move cost is not here: a row whose root move did not change lost
-nothing to the decision, and one whose move did change needs its two moves
-valued by a deeper search, offline.
+decision in 100,000. On the bench that inverts a few dozen decisions at depth
+nine and something over a hundred at depth eleven, and moves a root or two at
+most, which is too few to read a rate from. A reading at depth nine asks for
+something nearer `every 300`. What a changed move cost is not here: a row whose
+root move did not change lost nothing to the decision, and one whose move did
+change needs its two moves valued by a deeper search, offline.
 
 ## What a position's evaluation is made of
 
@@ -832,12 +832,12 @@ the counts fall as the width rises. The narrow figures are counted and never
 acted on: a search running one of these widths would have stopped its scan at
 the first entry it accepted, which is a different tree.
 
-Read the narrow line off a small table. An entry is sixteen bytes, so a
-megabyte holds sixty five thousand, and the bench's default sixteen megabytes a
-million. The larger positions store more entries than a one megabyte table has
-slots, so it fills and its comparisons run past ten million. The default table
-fills on no position: the largest store is kiwipete's 402,233, and the audited
-default bench reads 30 sixteen bit accepts against 18.367 expected. The command
+Read the narrow line off a small table. An entry is sixteen bytes, so a megabyte
+holds sixty five thousand, and the bench's default sixteen megabytes a million.
+The larger positions store more entries than a one megabyte table has slots, so
+it fills and its comparisons run past ten million. The default table fills on no
+position. At 6d6cae4 the largest store was perft 4's 839,627, and the audited
+default bench read 44 sixteen bit accepts against 62.249 expected. The command
 does not sweep sizes itself.
 
 The audit costs eight bytes an entry, half the table's own size again, and

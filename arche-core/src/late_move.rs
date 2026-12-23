@@ -20,13 +20,12 @@
 //! `Rules::reduces` and `decide_admitted` cover the rest. The late move
 //! reduction scouts a quiet move searched after the fourth, and a capture
 //! the swap prices as losing, with the exemptions `Admission::reduces`
-//! lists. From `DEEP_REDUCTION_MIN_DEPTH`
-//! a move is dropped when the static evaluation stands a margin under
-//! beta, the margin growing with depth. The scout of a move the skip keeps
-//! gets an extra ply when
-//! the move's index reaches a floor rising with depth. The ply is added to
-//! the amount rather than naming a depth, so the table's depth scaling
-//! carries it. `amount` reads the plies off a table by depth and index.
+//! lists. From `DEEP_REDUCTION_MIN_DEPTH` a move is dropped when the static
+//! evaluation stands a margin under beta, the margin growing with depth. The
+//! scout of a move the skip keeps gets an extra ply when the move's index
+//! reaches a floor rising with depth. The ply is added to the amount rather
+//! than naming a depth, so the table's depth scaling carries it. `amount`
+//! reads the plies off a table by depth and index.
 //!
 //! `features` derives the reduction ledger's columns once, for the ledger
 //! and the forced decision instrument. The gate reads none of them.
@@ -144,14 +143,11 @@ pub(crate) const SKIP_MARGIN_SLOPE: i64 = 14;
 // deeper scout starts at. Chosen offline on the training half of a ledger
 // `arche reductions 8 every 4 cap 2000000 epd <root>` over 1,428 roots
 // from 1,340 of our own games at 10+0.1 (corpus sha256
-// c5fd032b7e0992d22dc38e29be1528080533dcd9387d0d0d8d36808e73d4faa0):
-// 929,539 depth four and up scouted non-checking rows, split by source
-// game into 457,908 and 471,631. Of 36 candidates (floor 4 to 14, slope 0
-// to 3) this pair covers within three points of the attention model the
-// skip read then, at the lowest attention rate, 77.18% at 0.664% against
-// 79.07% at 0.448%. Held out and
-// read once after the choice, the model deepens 76.84% at 0.502% attention
-// (0.312% harmful) and this rule 77.17% at 0.728% (0.375% harmful).
+// c5fd032b7e0992d22dc38e29be1528080533dcd9387d0d0d8d36808e73d4faa0), split
+// by source game. Of 36 candidates (floor 4 to 14, slope 0 to 3) this pair
+// cost the least of those covering within three points of the fitted model
+// it replaced. On the held out half it deepens 77.17% of the scouts at a
+// harmful rate of 0.375%, against the model's 76.84% at 0.312%.
 pub(crate) const DEEP_INDEX_FLOOR: usize = 8;
 pub(crate) const DEEP_INDEX_SLOPE: usize = 1;
 
@@ -556,11 +552,10 @@ impl Admission {
 /// capture takes the amount alone: the skip's margin and the deeper
 /// scout's index floor were both chosen on rows of quiet moves. The skip is
 /// asked first, off the evaluation's margin under beta. Both need the depth
-/// where the deeper
-/// scout keeps its full width ply, and neither is offered a move that gives
-/// check: the exemption arm measured checks as the scout's blind spot. The
-/// check test runs last because the slider probes cost more than everything
-/// before it.
+/// where the deeper scout keeps its full width ply, and neither is offered
+/// a move that gives check, since checks measured as the scout's blind
+/// spot. The check test runs last because the slider probes cost more than
+/// everything before it.
 pub(crate) fn decide_admitted(
     search: &Search,
     node: &Node,

@@ -19,16 +19,15 @@ const POLL_INTERVAL: u64 = 3000;
 /// The share of a budget past which another iteration is not begun, as a
 /// percentage, before the root has said how settled it is.
 ///
-/// An iteration cut short still answers with the root moves it got through,
-/// so with r the time through depth d over the time through d+1, an
-/// iteration begun at share f gets (1-f)·r / (f·(1-r)) of itself done. The
-/// line was put where that is a half, at a median r of 0.29 measured before
-/// any pruning beyond the transposition table. The pruning since has raised
-/// the median to 0.51 in games at 10+0.1, where the same rule would put the
-/// line near two thirds, but the games keep it here: 55% lost and 65%
-/// measured nothing (the roadmap has both). Those moved the line for every
-/// move. The constants below move it a depth at a time, on what the root
-/// says, and leave it here where the root says nothing.
+/// The games keep it here: 55% lost and 65% measured nothing (the roadmap
+/// has both). It was first put where an iteration begun at the line would
+/// get half of itself done by the end of the budget, before the search had
+/// any pruning beyond the transposition table. That took every search to
+/// stop at the budget, where one on a game clock now runs on to its limit,
+/// so the derivation no longer says where the line should go. Those matches
+/// moved the line for every move. The constants below move it a depth at a
+/// time, on what the root says, and leave it here where the root says
+/// nothing.
 const SOFT_LIMIT_PERCENT: u128 = 45;
 
 /// Once a depth has been answered the line moves with how much of that

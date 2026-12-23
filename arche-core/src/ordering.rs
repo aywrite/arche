@@ -179,7 +179,7 @@ impl MoveOrdering {
         }
     }
 
-    /// Forget both memories, and the line the continuation table is read
+    /// Forget the three memories, and the line the continuation table is read
     /// under. Each `go` starts with this: the memories describe the tree
     /// being searched now, and the iterations of one deepening share them.
     pub(crate) fn forget(&mut self) {
@@ -1933,13 +1933,23 @@ mod memory {
     }
 
     #[test]
-    fn forgetting_empties_both_memories() {
+    fn forgetting_empties_every_memory() {
         let mut ordering = MoveOrdering::new();
         let m = quiet(8, 16);
         let tried = quiet(9, 17);
+        // the knight's move before, for the continuation table to key by
+        ordering.played(&Board::new(), &quiet(6, 21), 1, u8::MAX);
         ordering.cutoff(&Board::new(), Color::White, &m, &[tried], 2, 4);
         assert!(ordering.history[Color::White as usize][9][17] < 0);
+        assert!(ordering.continuation.iter().any(|entry| *entry != 0));
         ordering.forget();
+        assert!(ordering.continuation.iter().all(|entry| *entry == 0));
+        assert!(
+            ordering
+                .line
+                .iter()
+                .all(|before| *before == super::NO_PREVIOUS)
+        );
         assert_eq!(ordering.killers[2], [None, None]);
         assert_eq!(ordering.history[Color::White as usize][8][16], 0);
         // a marked down entry goes with the rest of them

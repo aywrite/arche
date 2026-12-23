@@ -19,7 +19,7 @@ it lands is not the commit that was built, and `f1f0730` and `5b12f03`
 reached master saying 36130893 with trees counting 35561814.
 
 A commit on master cannot be rewritten, so a lapse that is history would fail
-every release after it. `acknowledged_bench_pins.txt` beside this script
+the next release. `acknowledged_bench_pins.txt` beside this script
 lists them as `<sha> <stated> <pinned>` lines a run reports and steps over;
 the numbers are part of the entry, so a commit acknowledged at one pair of
 figures is not acknowledged at another.
