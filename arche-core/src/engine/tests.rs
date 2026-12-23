@@ -23,7 +23,6 @@ mod search {
     use crate::limits::{Clock, RootNodes};
     use crate::misc::{Color, Piece};
     use crate::transposition::Floor;
-    use crate::value::CHECKMATE_THRESHOLD;
     use pretty_assertions::assert_eq;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -2285,15 +2284,9 @@ mod search {
         let Ok(value) = e.alpha_beta(beta - 1, beta, 6, true, RootBounds::Neither, None) else {
             panic!("nothing was armed to abort this search");
         };
-        assert!(
-            value.score >= beta,
-            "the pass did not fail high, so nothing was clamped: {}",
-            value.score
-        );
-        assert!(
-            value.score < CHECKMATE_THRESHOLD,
-            "a mate proved only through a pass came back as one: {}",
-            value.score
+        assert_eq!(
+            value.score, beta,
+            "a mate proved only through a pass answers beta and no more"
         );
     }
 
@@ -2345,16 +2338,66 @@ mod search {
         let Ok(value) = e.alpha_beta(beta - 1, beta, 5, true, RootBounds::Neither, None) else {
             panic!("nothing was armed to abort this search");
         };
-        assert!(
-            value.score >= beta,
-            "the pass did not fail high, so nothing was clamped: {}",
-            value.score
+        assert_eq!(
+            value.score, beta,
+            "a mate proved only through a pass answers beta and no more"
         );
-        assert!(
-            value.score < CHECKMATE_THRESHOLD,
-            "a mate proved only through a pass came back as one: {}",
-            value.score
+    }
+
+    /// Whether a score is one no search should answer: past anything the
+    /// material here could evaluate to, and short of a mate.
+    fn neither_an_eval_nor_a_mate(score: Score) -> bool {
+        score.abs() > 10_000 && !crate::value::is_mate(score)
+    }
+
+    /// Two rooks against a bare king, a mate in five. Passes find
+    /// mates here before the root finds the real one.
+    const TWO_ROOKS: &str = "8/2R5/8/8/4k3/8/7K/7R w - - 0 1";
+
+    #[test]
+    fn a_mate_behind_a_pass_never_reaches_the_root_as_a_score() {
+        // a fail high at depth nine used to report the pass's mate capped
+        // at 28999, a point short of the mate window
+        let mut e = engine(Board::from_fen(TWO_ROOKS).unwrap());
+        let mut reports = Vec::new();
+        let outcome = e.iterative_deepening_search(
+            SearchParameters::to_depth(14),
+            |depth, result, _, bound| {
+                reports.push((depth, result.score, bound));
+            },
         );
+        assert_eq!(completed(outcome).checkmate_in(), Some(5));
+        for (depth, score, bound) in reports {
+            assert!(
+                !neither_an_eval_nor_a_mate(score),
+                "depth {depth} reported {score} as {bound:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_mate_behind_a_pass_is_stored_as_the_bound_it_proved() {
+        // the parent of a node that passes. Black takes the knight and is
+        // mated, or pushes the pawn, after which white's pass leaves black
+        // only the capture and finds the mate. The push is best, so the
+        // entry is a ceiling made from the pass, and it is the bound that
+        // was asked about rather than one near a mate
+        let mut board = Board::from_fen("7k/5K1N/8/p7/8/P7/Q7/8 b - - 0 1").unwrap();
+        let mut e = passing(board.clone());
+        let push = play_named(&board, "a5a4");
+        assert!(board.make_move(&push));
+        let alpha = -crate::eval::eval(&board);
+        let Ok(value) = e.alpha_beta(alpha, alpha + 1, 6, true, RootBounds::Neither, None) else {
+            panic!("nothing was armed to abort this search");
+        };
+        assert_eq!(value.score, alpha);
+        let (probe, _) = e
+            .transpositions
+            .probe(&e.board, alpha, alpha + 1, 6, false, false);
+        let crate::transposition::Probe::Cut(stored) = probe else {
+            panic!("the node stored no ceiling");
+        };
+        assert_eq!(stored.score, alpha);
     }
 
     /// One ply short of the fifty move horizon. Every move white has resets
