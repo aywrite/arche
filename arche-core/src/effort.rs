@@ -297,8 +297,8 @@ fn side(
         depths.absorb(engine.effort_tally());
         let result = match outcome {
             SearchOutcome::Complete(result, _) | SearchOutcome::Aborted(Some(result)) => result,
-            // depth one runs whatever the budget says, so this is a root
-            // with no move to make, which is no reading
+            // the deepening answers whatever the budget says, so this is a
+            // root with no move to make, which is no reading
             other => panic!("effort position {} answered {:?}", position.id, other),
         };
         answered.push(Answered {

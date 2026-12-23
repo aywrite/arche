@@ -16,6 +16,13 @@ use std::time::{Duration, Instant};
 /// costs more than the few thousand nodes an overrun can add.
 const POLL_INTERVAL: u64 = 3000;
 
+/// How many nodes the first depth visits before anything may stop it. A
+/// search told to stop before it began still has this much to choose its
+/// move with, and an ordinary first depth ends well inside it: the dearest
+/// of the 1,910 positions in the suites takes 1,310. With eight queens a
+/// side the captures alone can take tens of millions.
+pub(crate) const FIRST_DEPTH_NODES: u64 = 20_000;
+
 /// The share of a budget past which another iteration is not begun, as a
 /// percentage, before the root has said how settled it is.
 ///
@@ -172,6 +179,8 @@ pub struct Limits {
     clock: Option<Clock>,
     /// The most nodes it may visit, u64::MAX for no budget.
     nodes: u64,
+    /// The node count at which the limits are first looked at.
+    first_check: u64,
 }
 
 impl Limits {
@@ -189,6 +198,7 @@ impl Limits {
             started,
             clock,
             nodes,
+            first_check: 0,
         }
     }
 
@@ -229,6 +239,12 @@ impl Limits {
         }
     }
 
+    /// The node count at which to look at the limits for the first time: the
+    /// start, except in the first depth of a deepening search.
+    pub fn first_check(&self) -> u64 {
+        self.first_check
+    }
+
     /// The node count at which to look at the limits again: every
     /// `POLL_INTERVAL` nodes, or the node budget itself if that comes
     /// first, so a fixed node search stops on the node it names.
@@ -251,14 +267,11 @@ impl Limits {
         self.nodes
     }
 
-    /// The limits one iteration of a deepening search runs under. Until a
-    /// depth has completed there is no move to answer with, so nothing is
-    /// armed. After that the clock applies as it stands, and the budget is
-    /// what the iterations before this one left.
+    /// The limits one iteration of a deepening search runs under. The clock
+    /// applies as it stands, and the budget is what the iterations before
+    /// this one left. Until a depth has been answered neither is looked at
+    /// for `FIRST_DEPTH_NODES`, so an ordinary first depth always finishes.
     pub fn for_iteration(&self, answered: bool, spent: u64) -> Self {
-        if !answered {
-            return Self::starting_at(self.started, None, u64::MAX);
-        }
         Self {
             started: self.started,
             clock: self.clock,
@@ -268,13 +281,14 @@ impl Limits {
             } else {
                 self.nodes.saturating_sub(spent)
             },
+            first_check: if answered { 0 } else { FIRST_DEPTH_NODES },
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Clock, Limits, POLL_INTERVAL, RootNodes, SOFT_LIMIT_PERCENT};
+    use super::{Clock, FIRST_DEPTH_NODES, Limits, POLL_INTERVAL, RootNodes, SOFT_LIMIT_PERCENT};
     use pretty_assertions::assert_eq;
     use std::time::{Duration, Instant};
 
@@ -350,10 +364,16 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_armed_until_a_depth_has_been_answered() {
-        let limits = Limits::starting_at(Instant::now(), Some(Clock::share(Duration::ZERO)), 10);
+    fn the_first_depth_is_not_looked_at_until_it_has_had_its_nodes() {
+        let limits = already_spent();
+        assert_eq!(limits.first_check(), 0);
         let first = limits.for_iteration(false, 0);
-        assert!(!first.expired(1_000_000), "depth one was stoppable");
+        assert_eq!(first.first_check(), FIRST_DEPTH_NODES);
+        assert!(
+            first.expired(FIRST_DEPTH_NODES),
+            "depth one had no clock to stop it"
+        );
+        assert_eq!(limits.for_iteration(true, 0).first_check(), 0);
     }
 
     #[test]

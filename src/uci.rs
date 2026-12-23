@@ -539,9 +539,9 @@ impl<T: Engine, W: Write> UCI<T, W> {
     /// The last info line, said for the whole search rather than an iteration.
     ///
     /// Info lines come from finished iterations, and an interrupted one is
-    /// reported only where the root swapped its move. Without this line the
-    /// count a match harness copies from the last line into the game record
-    /// leaves out the deepest iteration.
+    /// reported only where the root swapped its move or the first depth was
+    /// stopped. Without this line the count a match harness copies from the
+    /// last line into the game record leaves out the deepest iteration.
     ///
     /// Only the nodes, the time and the table's fill come from the outcome.
     /// The other columns are the last answering report's, so they read as
@@ -556,8 +556,8 @@ impl<T: Engine, W: Write> UCI<T, W> {
             // neither carries a result, and both answer 0000
             SearchOutcome::Aborted(None) | SearchOutcome::GameOver => return,
         };
-        // depth one is searched under no limits, so a real search always has
-        // a report here
+        // even a first depth that was stopped reports the move it answers
+        // with, so a real search always has a report here
         let Some(answer) = &reported.answer else {
             return;
         };

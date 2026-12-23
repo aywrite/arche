@@ -21,7 +21,7 @@ mod search {
         DEEP_REDUCTION, DEEP_REDUCTION_MIN_DEPTH, LATE_MOVE_MIN_DEPTH, LATE_MOVE_REDUCTION,
         LATE_MOVE_THRESHOLD,
     };
-    use crate::limits::{Clock, RootNodes};
+    use crate::limits::{Clock, FIRST_DEPTH_NODES, RootNodes};
     use crate::misc::{Color, Piece};
     use crate::transposition::Floor;
     use pretty_assertions::assert_eq;
@@ -1287,8 +1287,8 @@ mod search {
 
     #[test]
     fn deepening_with_no_time_budget_still_answers_depth_one() {
-        // depth one runs whatever the clock says, so a spent clock still
-        // gets a legal move back
+        // depth one has its first nodes whatever the clock says, so a
+        // spent clock still gets a legal move back
         let mut e = engine(Board::new());
         let options = SearchParameters::new(None, already_spent());
         let mut depths = Vec::new();
@@ -1729,7 +1729,8 @@ mod search {
 
     #[test]
     fn a_stop_flag_already_set_still_answers_the_first_depth() {
-        // the flag is armed the way the clock is, so depth one runs
+        // the flag waits for the nodes depth one is given, as the clock
+        // does, and this depth one ends well inside them
         let mut e = engine(Board::new());
         let stop = Arc::new(AtomicBool::new(true));
         let options = SearchParameters::stoppable(None, Limits::unlimited(), Arc::clone(&stop));
@@ -1765,20 +1766,91 @@ mod search {
         assert!(result.nodes > 0);
     }
 
-    /// The clock and the node budget are armed the same way, which `Limits`
-    /// says of itself; this is the flag.
-    #[test]
-    fn the_stop_flag_is_not_armed_until_a_depth_has_been_answered() {
-        let stop = Arc::new(AtomicBool::new(false));
-        let options = SearchParameters::stoppable(None, Limits::unlimited(), Arc::clone(&stop));
-        let (_, unarmed) = options.for_iteration(false, 0);
-        assert!(unarmed.is_none(), "the first iteration was stoppable");
-        let (_, armed) = options.for_iteration(true, 0);
-        let armed = armed.expect("an answered search was not stoppable");
-        assert!(
-            Arc::ptr_eq(&armed, &stop),
-            "the armed flag is not the caller's"
+    /// The three things that stop a search, each already spent when it
+    /// begins.
+    fn spent_before_it_began() -> [(&'static str, SearchParameters); 3] {
+        let stop = Arc::new(AtomicBool::new(true));
+        [
+            ("clock", SearchParameters::new(None, already_spent())),
+            ("budget", SearchParameters::new(None, nodes_only(0))),
+            (
+                "flag",
+                SearchParameters::stoppable(None, Limits::unlimited(), stop),
+            ),
+        ]
+    }
+
+    /// What a search answers when it is stopped inside its first depth, with
+    /// what every such answer has to be: legal, reported once, as a floor,
+    /// and had for the nodes the first depth is given and no more.
+    fn stopped_in_the_first_depth(
+        fen: &str,
+        why: &str,
+        options: SearchParameters,
+    ) -> (AlphaBeta, SearchResult) {
+        let mut e = engine(Board::from_fen(fen).unwrap());
+        let mut said = Vec::new();
+        let outcome = e.iterative_deepening_search(options, |depth, result, _, bound| {
+            said.push((depth, result.best_move, bound))
+        });
+        let SearchOutcome::Aborted(Some(result)) = outcome else {
+            panic!("{fen}, {why}: not stopped with an answer: {outcome:?}")
+        };
+        assert_eq!(result.nodes, FIRST_DEPTH_NODES, "{fen}, {why}");
+        assert_eq!(
+            said,
+            vec![(1, result.best_move, ScoreBound::Lower)],
+            "{fen}, {why}"
         );
+        assert!(
+            Board::from_fen(fen).unwrap().make_move(&result.best_move),
+            "{fen}, {why}: {} is not legal",
+            result.best_move
+        );
+        (e, result)
+    }
+
+    /// The root moves searched, in order. An illegal one counts no nodes.
+    fn searched_at_the_root(e: &AlphaBeta) -> Vec<Play> {
+        let searched = e.root_nodes.iter().filter(|(_, nodes)| *nodes > 0);
+        searched.map(|(play, _)| *play).collect()
+    }
+
+    /// Eleven queens a side, and nine, which a game can reach. The first
+    /// root move alone takes four and nine million nodes here, and the
+    /// whole of depth one thirty and sixty five million.
+    #[test]
+    fn a_first_depth_that_explodes_in_its_first_move_can_be_stopped() {
+        for fen in [
+            "qqqqkqqq/qq4qq/8/8/8/8/QQ4QQ/QQQQKQQQ w - - 0 40",
+            "r3Q1q1/k2K4/3Q1q1Q/2Rq1Q1q/5QqQ/qRq1q3/3rQ3/Q1Q1q3 b - - 0 80",
+        ] {
+            for (why, options) in spent_before_it_began() {
+                let (e, result) = stopped_in_the_first_depth(fen, why, options);
+                assert_eq!(
+                    searched_at_the_root(&e),
+                    vec![result.best_move],
+                    "{fen}, {why}"
+                );
+            }
+        }
+    }
+
+    /// Stopped after a move has been searched, the depth answers with the
+    /// best it holds rather than with the move it happened to try first.
+    #[test]
+    #[cfg_attr(
+        feature = "machine-test",
+        ignore = "pins a move chosen with the shipped factor table, which the test rank replaces"
+    )]
+    fn a_first_depth_stopped_later_answers_with_the_best_move_it_holds() {
+        let fen = "6QK/q7/q2Q4/krQ4Q/1q3r2/n4qq1/4qn1Q/QQ4q1 w - - 0 40";
+        for (why, options) in spent_before_it_began() {
+            let (e, result) = stopped_in_the_first_depth(fen, why, options);
+            let searched = searched_at_the_root(&e);
+            assert!(searched.contains(&result.best_move), "{why}");
+            assert_ne!(result.best_move, searched[0], "{why}");
+        }
     }
 
     #[test]

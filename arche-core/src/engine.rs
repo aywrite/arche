@@ -449,7 +449,8 @@ pub trait Engine {
     ///
     /// One report is not a completed iteration: the answer an aborted
     /// iteration replaces a completed one with is reported too, as a lower
-    /// bound, since nothing else would have named it.
+    /// bound, since nothing else would have named it. So is the answer of a
+    /// first depth that was stopped.
     fn iterative_deepening_search(
         &mut self,
         search_options: SearchParameters,
@@ -485,13 +486,14 @@ impl SearchParameters {
         }
     }
 
-    /// Everything one iteration may be stopped by. Until a depth has been
-    /// answered there is nothing to answer with, so nothing (clock, budget
-    /// or flag) may stop the search; that is what makes every `go` end in a
-    /// real move.
+    /// Everything one iteration may be stopped by. The flag is read where
+    /// the limits are, so in the first depth it too waits for the nodes
+    /// `Limits::for_iteration` gives that depth.
     fn for_iteration(&self, answered: bool, spent: u64) -> (Limits, Option<Arc<AtomicBool>>) {
-        let stop = if answered { self.stop.clone() } else { None };
-        (self.limits.for_iteration(answered, spent), stop)
+        (
+            self.limits.for_iteration(answered, spent),
+            self.stop.clone(),
+        )
     }
 
     /// A search to a fixed depth and nothing else: no clock, no budget.
@@ -1252,9 +1254,9 @@ pub struct AlphaBeta {
     limits: Limits,
     /// The node count at which the limits are looked at next.
     next_check: u64,
-    /// The flag another thread sets to stop the search, or none while
-    /// nothing may. Armed by `SearchParameters::for_iteration` as the clock
-    /// is, so a search asked directly for a depth never reads one.
+    /// The flag another thread sets to stop the search, or none where
+    /// nothing may. Only the deepening loop hands one over, so a search
+    /// asked directly for a depth never reads one.
     stop: Option<Arc<AtomicBool>>,
     /// The nodes quiescence visited, a part of `nodes`, for the bench. Never
     /// reset: the bench reads it from an engine made for the one search.
@@ -2005,7 +2007,7 @@ impl AlphaBeta {
     fn begin(&mut self, limits: Limits, stop: Option<Arc<AtomicBool>>) {
         self.limits = limits;
         self.stop = stop;
-        self.next_check = 0;
+        self.next_check = limits.first_check();
         self.nodes = 0;
         self.board.start_line();
     }
@@ -3433,6 +3435,15 @@ impl AlphaBeta {
         SearchOutcome::Complete(self.result_for(play, score), bound)
     }
 
+    /// The answer when the first depth was stopped inside its first legal
+    /// move: that move, which is the last one counted at the root, with the
+    /// static evaluation for a score.
+    fn first_root_move(&mut self) -> Option<SearchResult> {
+        let (play, _) = *self.root_nodes.last()?;
+        let score = self.eval();
+        Some(self.result_for(play, score))
+    }
+
     /// Add a root move's nodes to the depth's count.
     fn count_root_nodes(&mut self, play: Play, nodes: u64) {
         match self.root_nodes.iter_mut().find(|(seen, _)| *seen == play) {
@@ -3594,6 +3605,15 @@ impl Engine for AlphaBeta {
                 let (limits, stop) = search_options.for_iteration(best.is_some(), total_nodes);
                 match self.search_root(depth, limits, stop, window) {
                     SearchOutcome::Aborted(deeper) => {
+                        // every `go` ends in a real move, so a first depth
+                        // stopped before it held one answers all the same.
+                        // Its evaluation is reported as a floor, as
+                        // quiescence stands pat on one. For a root in check
+                        // that is a guess and may be over the true score
+                        let deeper = match (&best, deeper) {
+                            (None, None) => self.first_root_move(),
+                            (_, deeper) => deeper,
+                        };
                         // the interrupted search's best outranks what
                         // answers now, whenever it has one. The move it
                         // hands back beat the window's alpha, and the moves
@@ -3622,8 +3642,7 @@ impl Engine for AlphaBeta {
                                 Some(result)
                             }
                             // nothing beat this search's alpha, so what
-                            // answered before it answers still. Depth one
-                            // runs without limits, so there always is one.
+                            // answered before it answers still
                             //
                             // The nodes this iteration spent are counted
                             // all the same, or a search stopped on its
@@ -3735,7 +3754,8 @@ pub enum SearchOutcome {
     /// one. From one fixed depth search its score is a floor: the moves
     /// the root never reached could only raise it. From the deepening loop
     /// it is whatever answered last, which may be a completed depth's
-    /// exact score.
+    /// exact score, or the static evaluation where the first depth was
+    /// stopped inside its first move.
     Aborted(Option<SearchResult>),
 }
 
