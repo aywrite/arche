@@ -350,13 +350,14 @@ against each other and never against the bench.
 
 `budget <n>` holds both sides to a node count as well as to the depth, and
 they stop at whichever comes first. A side the budget binds spends exactly it
-(except below the cost of depth one, which always runs to its end), so the
+(except that depth one gets twenty thousand nodes whatever the budget), so the
 speed channel is held out and the position line reports the depth each
 side finished (`reached`) and the move each chose (`best`). An iteration the
 budget cut short still answers with a move that beat its alpha, so `best` is
 what that side would play while its score is a floor rather than a value. That
 is an offline reading of what a node budget buys, at the cost of two searches
-rather than a match.
+rather than a match. A depth one the budget stops inside its first move answers
+with that move and its static evaluation, and `reached` is then zero.
 
 Two guards sit on the join. **The trim**: a reservoir keeps the smallest keys
 it is offered, so if one side overflows and the other does not, a key kept on

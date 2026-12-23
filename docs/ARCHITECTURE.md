@@ -112,8 +112,9 @@ pieces.
   that move, and a stop flag shared with the interface thread. On a game
   clock the soft line is a part of the move's share, and a depth already
   begun may run on past the share to a harder limit. The flag is read in
-  the same place as the clock,
-  roughly every three thousand nodes.
+  the same place as the clock, roughly every three thousand nodes. In the
+  first depth neither is read for twenty thousand nodes, so an ordinary
+  first depth always finishes.
 - **value.rs**: A score plus a taint bit recording whether it depended on
   a repetition or fifty move draw somewhere down its line. Such a score is
   only true of the path that produced it, which the table needs to know.
