@@ -179,8 +179,10 @@ pieces.
     misses the shelter's entry still finds it there.
   - **passer_squares.rs**: What stands around a passed pawn from the fourth
     rank on: how far each king is from its stop and queening squares, and
-    whether the way is taken, attacked or clear. It reads the pieces, so it
-    is scored at every leaf. Which pawns are passed is remembered.
+    whether the way is taken, attacked or clear. It also counts a passed
+    pawn that a king with no pieces left is too far away to catch. It reads
+    the pieces, so it is scored at every leaf. Which pawns are passed is
+    remembered.
   - **king_attack.rs**: How many squares of the enemy king's ring each side's
     knights, bishops, rooks and queens attack, off the same attack sets
     mobility walks but with nothing taken out of them. Read at every leaf and

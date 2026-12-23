@@ -3,9 +3,10 @@
 
 //! The tempo: what having the move is worth.
 //!
-//! Every other term scores the pieces and none says whose turn it is, so a
-//! position and the same position with the other side to move scored as each
-//! other's negatives. Fitted on the corpus with the rest of the evaluation
+//! When it was fitted every other term scored the pieces and none said whose
+//! turn it was, so a position and the same position with the other side to
+//! move scored as each other's negatives. The unstoppable passer in
+//! [`super::passer_squares`] has read the move since. Fitted on the corpus with the rest of the evaluation
 //! held as it plays, the side to move was underrated by about nine
 //! centipawns, a little more with the pieces on than off.
 

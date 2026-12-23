@@ -632,7 +632,8 @@ mod evaluate {
     /// of the opponent's view of it but for the tempo. Handing over the move
     /// hands over the tempo, so the two views differ by twice its weight at
     /// the position's phase, and by a centipawn either way where the one
-    /// divide truncates the two numerators differently.
+    /// divide truncates the two numerators differently. An unstoppable passer
+    /// reads the move too, and none of these positions has one.
     #[test]
     fn material_stays_counted_and_the_eval_stays_antisymmetric() {
         for fen in fens::CORE {

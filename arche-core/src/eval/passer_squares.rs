@@ -3,7 +3,8 @@
 
 //! What the squares in front of a passed pawn say about it: where the two
 //! kings stand from its stop and queening squares, whether the stop is taken
-//! or attacked, and whether anything stands between it and the eighth.
+//! or attacked, whether anything stands between it and the eighth, and
+//! whether a king with no pieces left beside it is too far away to catch it.
 //!
 //! The structure term prices a passer by its file and rank alone, so that it
 //! can sit behind the pawn key. These read the pieces, so they are computed
@@ -35,8 +36,14 @@ const STOP_TAKEN: usize = 4;
 const STOP_ATTACKED: usize = 5;
 const FREE_PATH: usize = 6;
 
-/// The counts, by relative rank bucket and then feature.
-pub(crate) const COUNTS: usize = BUCKETS * FEATURES;
+/// Whether this side has a passer the other side's king cannot catch, by the
+/// rule of the square, with no piece of theirs left to stop it. One count for
+/// the side after the buckets: a second such pawn is worth no second queen.
+const UNSTOPPABLE: usize = BUCKETS * FEATURES;
+
+/// The counts, by relative rank bucket and then feature, and the unstoppable
+/// passer after them.
+pub(crate) const COUNTS: usize = UNSTOPPABLE + 1;
 
 /// The squares a white passer is read on, the fourth to the seventh rank,
 /// and a black one, the fifth down to the second.
@@ -69,6 +76,14 @@ const BLACK_RANKS: u64 = 0x0000_00ff_ffff_ff00;
 /// `eval/mod.rs` holds. It is this weight rather than the structure's or the
 /// piece square table's because neither of those can tell a free passer from
 /// a blockaded one.
+///
+/// The unstoppable passer is not from that fit either. Its 250 is where the
+/// loss was least over the 3,686 training games of 6,200, in steps of fifty with
+/// every other weight held. It is under what a queen is worth because the
+/// passer's other weights are already paid, and because the loss is flat past
+/// a score that wins. It has no midgame half: it counts only once the other
+/// side has no pieces. It does not ask whether the other side queens first,
+/// so it is wrong about a race that side wins, which the search has to see.
 static PASSER_SQUARES: [i32; COUNTS] = [
     // fourth
     pack(0, -8),
@@ -103,6 +118,8 @@ static PASSER_SQUARES: [i32; COUNTS] = [
     pack(0, 0),
     pack(0, -41),
     pack(154, 89),
+    // an unstoppable passer, on any of the four
+    pack(0, 250),
 ];
 
 /// The weight of one count, as the packed pair, read through
@@ -169,7 +186,24 @@ pub(crate) fn passers(board: &Position) -> u64 {
     read_passers(board, Color::White) | read_passers(board, Color::Black)
 }
 
-/// This side's counts, summed over its passers on the fourth to the seventh.
+/// Whether a passer with nothing ahead of it queens before `their_king`
+/// reaches it: the rule of the square. The king has as many moves as the pawn
+/// and one more when its side has the move, the last of them being the
+/// capture on the queening square.
+#[inline]
+fn outruns(relative: usize, queen: u8, their_king: u8, their_move: bool) -> bool {
+    distance(their_king, queen) > (7 - relative) as i32 + i32::from(their_move)
+}
+
+/// Whether this side has a king and pawns and nothing else.
+#[inline]
+fn bare(board: &Position, color: Color) -> bool {
+    let (ours, _) = board.sides(color);
+    ours & !(board.pawns() | board.kings()) == 0
+}
+
+/// This side's counts, summed over its passers on the fourth to the seventh,
+/// but for the unstoppable one, which is one or none.
 pub(crate) fn counts_of(board: &Position, color: Color) -> [i32; COUNTS] {
     let mut counts = [0; COUNTS];
     let other = !color;
@@ -192,6 +226,12 @@ pub(crate) fn counts_of(board: &Position, color: Color) -> [i32; COUNTS] {
         counts[base + STOP_ATTACKED] += i32::from(board.square_attacked(stop, other));
         let path = pawn_structure::file_ahead(square, color);
         counts[base + FREE_PATH] += i32::from(occupied & path == 0);
+        if occupied & path == 0
+            && bare(board, other)
+            && outruns(relative, queen, their_king, board.active_color == other)
+        {
+            counts[UNSTOPPABLE] = 1;
+        }
     }
     counts
 }
@@ -229,6 +269,7 @@ fn side_score(board: &Position, color: Color, passers: u64, occupied: u64) -> i3
     let own_king = board.king_index(color);
     let their_king = board.king_index(other);
     let mut score = 0;
+    let mut unstoppable = false;
     for square in squares(passers) {
         let (relative, stop, queen) = match color {
             Color::White => (usize::from(square / 8), square + 8, 56 + square % 8),
@@ -250,10 +291,15 @@ fn side_score(board: &Position, color: Color, passers: u64, occupied: u64) -> i3
         } else if occupied & pawn_structure::file_ahead(square, color) == 0 {
             // the stop is on the path, so a taken stop is never a free path
             score += weight(FREE_PATH);
+            unstoppable |= bare(board, other)
+                && outruns(relative, queen, their_king, board.active_color == other);
         }
         if stop_attacked(board, stop, other, occupied) {
             score += weight(STOP_ATTACKED);
         }
+    }
+    if unstoppable {
+        score += PASSER_SQUARES[UNSTOPPABLE];
     }
     score
 }
@@ -353,6 +399,8 @@ mod tests {
             // passers of both colours with a king beside a stop, a knight on
             // one and a bishop bearing on another
             "8/1P4k1/3K4/2n5/5p2/1b6/6p1/8 w - - 0 1",
+            // two passers the other king cannot catch, which count once
+            "8/8/P7/2P5/8/7k/8/1K6 w - - 0 1",
         ] {
             let board = Board::from_fen(fen).unwrap();
             let expected = weigh(
@@ -361,6 +409,69 @@ mod tests {
                 counts_of(&board, Color::Black),
             );
             assert_eq!(fold(&board, passers(&board)), expected, "{fen}");
+        }
+    }
+
+    /// The square's edge, a rank at a time and for both movers, with the pawn
+    /// on the a file and the other king on the seventh, as many steps from a8
+    /// as its file: the king that has the move is outrun one file further
+    /// away.
+    #[test]
+    fn a_passer_outside_the_square_is_unstoppable() {
+        for (relative, pushes) in [(3, 4), (4, 3), (5, 2), (6, 1)] {
+            for (mover, reach) in [('w', pushes), ('b', pushes + 1)] {
+                for (steps, counted) in [(reach, 0), (reach + 1, 1)] {
+                    let mut ranks = ["11111111"; 8].map(String::from);
+                    ranks[7 - relative].replace_range(0..1, "P");
+                    ranks[1].replace_range(steps..steps + 1, "k");
+                    ranks[7].replace_range(7..8, "K");
+                    let fen = format!("{} {mover} - - 0 1", ranks.join("/"));
+                    let board = Board::from_fen(&fen).unwrap();
+                    let white = counts_of(&board, Color::White);
+                    assert_eq!(white[UNSTOPPABLE], counted, "{fen}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_unstoppable_passer_needs_a_clear_path_and_no_pieces_against_it() {
+        for (fen, counted) in [
+            ("8/8/P7/8/8/7k/8/1K6 w - - 0 1", 1),
+            // black's, read down the board, and not white's
+            ("1k6/8/7K/8/8/p7/8/8 b - - 0 1", 0),
+            // a piece of ours changes nothing, and one of theirs could stop it
+            ("8/8/P7/8/8/7k/8/1KN5 w - - 0 1", 1),
+            ("8/8/P7/8/8/7k/8/1Kn5 w - - 0 1", 0),
+            // our own king in the way
+            ("K7/8/P7/8/8/7k/8/8 w - - 0 1", 0),
+            // their pawns are not pieces, but one beside the path stops it
+            // being passed
+            ("8/7p/P7/8/8/7k/8/1K6 w - - 0 1", 1),
+            ("8/1p6/P7/8/8/7k/8/1K6 w - - 0 1", 0),
+            // two count once
+            ("8/8/P7/2P5/8/7k/8/1K6 w - - 0 1", 1),
+        ] {
+            let board = Board::from_fen(fen).unwrap();
+            let white = counts_of(&board, Color::White);
+            assert_eq!(white[UNSTOPPABLE], counted, "{fen}");
+        }
+        let black = Board::from_fen("1k6/8/7K/8/8/p7/8/8 b - - 0 1").unwrap();
+        assert_eq!(counts_of(&black, Color::Black)[UNSTOPPABLE], 1);
+        // the edge of black's square, for a pawn two pushes from queening: a
+        // king three steps away catches it only with the move
+        for (fen, counted) in [
+            ("k7/8/8/8/8/p7/3K4/8 b - - 0 1", 1),
+            ("k7/8/8/8/8/p7/3K4/8 w - - 0 1", 0),
+            ("k7/8/8/8/8/p7/4K3/8 w - - 0 1", 1),
+            ("k7/8/8/8/8/p7/2K5/8 b - - 0 1", 0),
+        ] {
+            let board = Board::from_fen(fen).unwrap();
+            assert_eq!(
+                counts_of(&board, Color::Black)[UNSTOPPABLE],
+                counted,
+                "{fen}"
+            );
         }
     }
 
@@ -392,7 +503,8 @@ mod tests {
         use crate::psqt::{eg_value, mg_value};
         for (index, weight) in PASSER_SQUARES.iter().enumerate() {
             let feature = index % FEATURES;
-            let favours = matches!(feature, THEIR_STOP | THEIR_QUEEN | FREE_PATH);
+            let favours =
+                index == UNSTOPPABLE || matches!(feature, THEIR_STOP | THEIR_QUEEN | FREE_PATH);
             for half in [mg_value(*weight), eg_value(*weight)] {
                 assert!(
                     if favours { half >= 0 } else { half <= 0 },

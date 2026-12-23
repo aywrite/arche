@@ -615,9 +615,9 @@ mod tests {
                 figures(skipping),
             ],
             [
-                [182_651, 7_089, 22_814, 535, 0, 287, 0],
-                [9_776, 760, 2_519, 57, 28, 0, 0],
-                [12_445, 999, 3_256, 3, 0, 0, 32],
+                [268_389, 9_013, 27_007, 562, 0, 424, 0],
+                [9_929, 776, 2_541, 58, 27, 0, 0],
+                [12_554, 1_013, 3_273, 3, 0, 0, 32],
             ],
             "nodes, cutoffs, stores, tainted, tcuts, refused, skipped"
         );
@@ -843,14 +843,14 @@ mod tests {
                 ("sharp middlegame", 512_463),
                 ("bratko kopec 1", 11_568),
                 ("wac 4", 1_516),
-                ("rook and pawns", 293_761),
-                ("tarrasch", 62_029),
-                ("lucena", 702_085),
+                ("rook and pawns", 316_123),
+                ("tarrasch", 62_017),
+                ("lucena", 228_948),
                 ("philidor", 197_384),
                 ("minor endgame", 120_725),
                 ("queen endgame", 316_185),
-                ("king and pawn", 33_525),
-                ("trebuchet", 26_070),
+                ("king and pawn", 37_939),
+                ("trebuchet", 25_693),
             ]
         );
     }
@@ -892,13 +892,13 @@ mod tests {
                 ("sharp middlegame", 255_669),
                 ("bratko kopec 1", 6_654),
                 ("wac 4", 675),
-                ("rook and pawns", 23_516),
-                ("tarrasch", 24_140),
-                ("lucena", 23_896),
+                ("rook and pawns", 23_471),
+                ("tarrasch", 24_257),
+                ("lucena", 23_776),
                 ("philidor", 38_260),
                 ("minor endgame", 22_523),
                 ("queen endgame", 132_956),
-                ("king and pawn", 2_696),
+                ("king and pawn", 2_792),
                 ("trebuchet", 1_007),
             ]
         );

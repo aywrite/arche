@@ -552,7 +552,9 @@ mod tests {
 
     /// The row from the other side to move is its negative but for the
     /// tempo, whose coefficients go with the move and so keep their sign:
-    /// a row states the evaluation from the side to move.
+    /// a row states the evaluation from the side to move. An unstoppable
+    /// passer reads the move as well, and none of these positions has one, so
+    /// the test below asks the identity where one counts.
     #[test]
     fn a_positions_terms_reconstruct_its_evaluation() {
         let fens = every_shape();
@@ -573,6 +575,21 @@ mod tests {
                 .collect();
             assert_eq!(theirs.coefficients, handed, "{}", fen);
             assert_eq!(theirs.machine, -ours.machine, "{}", fen);
+        }
+    }
+
+    /// The identity where an unstoppable passer counts: for white whoever is
+    /// to move and for black only with the move, so the row for black to move
+    /// is not the other's negative. The count is the last of its term.
+    #[test]
+    fn an_unstoppable_passers_row_reconstructs_its_evaluation() {
+        let slot = SLOTS - 1;
+        for (mover, counted) in [("w", TOTAL_PHASE), ("b", 0)] {
+            let fen = format!("8/P7/6k1/3pK3/1P5p/5P2/5P2/8 {mover} - - 0 1");
+            let board = Board::from_fen(&fen).unwrap();
+            let terms = Terms::of(&board);
+            assert_eq!(coefficient(&terms, slot), counted, "{fen}");
+            assert_eq!(reconstruct(&terms), eval::eval(&board), "{fen}");
         }
     }
 

@@ -42,8 +42,9 @@ worth doing.
   with every weight held to the sign chess expects. That left a free passer on the seventh
   below one on the sixth in the ending, so its free path there is set by hand to the least
   that puts it level. Candidate, connected and backward
-  pawns, pawn islands, a rook behind the passer and the rule of the square are still
-  left out. The tuner is built ([INSTRUMENTS.md](INSTRUMENTS.md)), so a candidate term is one appended
+  pawns, pawn islands and a rook behind the passer are still left out. The rule of the
+  square is one count, for a passer no piece is left to stop, and does not read whether
+  the other side queens first. The tuner is built ([INSTRUMENTS.md](INSTRUMENTS.md)), so a candidate term is one appended
   column whose held-out loss can be read before there is engine code for it. Fitting on
   our own games does buy strength: four fits each passed an sprt bounded [0, 10] at
   10+0.1, the twelve tables at +54 ±13 over 2,000 games, the first mobility fit at +12 ±8

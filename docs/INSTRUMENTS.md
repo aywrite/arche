@@ -504,7 +504,7 @@ The line after the header states the layout, so that what reads these rows
 holds no copy of it:
 
 ```
-layout midgame 384 endgame 384 material 6 mobility 4 shelter 7 pawn_structure 8 king_attack 4 tempo 1 passer_squares 28
+layout midgame 384 endgame 384 material 6 mobility 4 shelter 7 pawn_structure 8 king_attack 4 tempo 1 passer_squares 29
 ```
 
 The first three are runs of slots. The names after them are the leaf terms in

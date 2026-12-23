@@ -92,14 +92,15 @@ FIXED_BLOCKS = ("midgame", "endgame", "material")
 # bishop two and is given three, a rook four, a queen five and is given six).
 # A side with two knights shows more, as it does for mobility. Tempo: one,
 # the side that has the move. Passer squares: eight passers on one rank, each
-# up to seven king steps from a square, or each counting one.
+# up to seven king steps from a square, or each counting one, and one for an
+# unstoppable passer however many there are.
 BOUNDS = {
     "mobility": (8, 13, 14, 27),
     "shelter": (3,) * 7,
     "pawn_structure": (8,) * 8,
     "king_attack": (2, 3, 4, 6),
     "tempo": (1,),
-    "passer_squares": (56, 56, 56, 56, 8, 8, 8) * 4,
+    "passer_squares": (56, 56, 56, 56, 8, 8, 8) * 4 + (1,),
 }
 
 
