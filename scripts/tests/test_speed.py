@@ -598,6 +598,33 @@ def test_layouts_refuse_a_directory_they_did_not_make(tmp_path):
     assert "cannot carry" in result.stderr
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="runs a shell script, which windows cannot"
+)
+def test_layouts_take_back_a_directory_a_failed_run_left(tmp_path):
+    # the build fails here, and the run after it must not take what the first
+    # left for somebody else's directory
+    shims = tmp_path / "shims"
+    shims.mkdir()
+    cargo = shims / "cargo"
+    cargo.write_text("#!/usr/bin/env bash\necho no build >&2\nexit 1\n")
+    cargo.chmod(0o755)
+    script = Path(__file__).resolve().parent.parent / "layouts.sh"
+    made = tmp_path / "made"
+    for _ in range(2):
+        result = subprocess.run(
+            [str(script), "--tree", str(made), "4", "shuffle"],
+            cwd=tmp_path,
+            env={"PATH": f"{shims}:/usr/bin:/bin"},
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 1
+        assert "no build" in result.stderr
+        (made / "default").write_text("half a run")
+
+
 def test_a_layout_that_counts_other_nodes_stops_the_measurement(tmp_path):
     base = [str(fake_engine(tmp_path, f"b{i}", [100], nodes=100)) for i in range(6)]
     candidate = [
