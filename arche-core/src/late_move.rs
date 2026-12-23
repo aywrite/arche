@@ -21,11 +21,12 @@
 //! reduction scouts a quiet move searched after the fourth, and a capture
 //! the swap prices as losing, with the exemptions `Admission::reduces`
 //! lists. From `DEEP_REDUCTION_MIN_DEPTH` a move is dropped when the static
-//! evaluation stands a margin under beta, the margin growing with depth. The
-//! scout of a move the skip keeps gets an extra ply when the move's index
-//! reaches a floor rising with depth. The ply is added to the amount rather
-//! than naming a depth, so the table's depth scaling carries it. `amount`
-//! reads the plies off a table by depth and index.
+//! evaluation stands a margin under beta, the margin growing with depth,
+//! unless the side to move has only pawns beside its king. The scout of a
+//! move the skip keeps gets an extra ply when the move's index reaches a
+//! floor rising with depth. The ply is added to the amount rather than
+//! naming a depth, so the table's depth scaling carries it. `amount` reads
+//! the plies off a table by depth and index.
 //!
 //! `features` derives the reduction ledger's columns once, for the ledger
 //! and the forced decision instrument. The gate reads none of them.
@@ -551,11 +552,11 @@ impl Admission {
 /// scouted a ply shallower than the amount alone would give it. A losing
 /// capture takes the amount alone: the skip's margin and the deeper
 /// scout's index floor were both chosen on rows of quiet moves. The skip is
-/// asked first, off the evaluation's margin under beta. Both need the depth
-/// where the deeper scout keeps its full width ply, and neither is offered
-/// a move that gives check, since checks measured as the scout's blind
-/// spot. The check test runs last because the slider probes cost more than
-/// everything before it.
+/// asked first, off the evaluation's margin under beta, and not of a side
+/// with only pawns beside its king. Both need the depth where the deeper
+/// scout keeps its full width ply, and neither is offered a move that gives
+/// check, since checks measured as the scout's blind spot. The check test
+/// runs last because the slider probes cost more than everything before it.
 pub(crate) fn decide_admitted(
     search: &Search,
     node: &Node,
@@ -573,6 +574,7 @@ pub(crate) fn decide_admitted(
     let eval = i64::from(eval_memo(search.board, &mut rules.eval));
     if search.config.late_move_pruning
         && under_skip_margin(node.depth, eval - i64::from(node.answer.beta))
+        && (!search.config.late_move_pruning_material || search.board.has_non_pawn_material())
     {
         let info = rules.check.get_or_insert_with(|| search.board.check_info());
         return if search.board.gives_check_with(info, m) {
@@ -734,6 +736,14 @@ mod tests {
             deep_reductions: true,
             late_move_pruning: true,
             ..SearchConfig::reference()
+        }
+    }
+
+    /// `pruning` with the skip refused to a side with only pawns.
+    fn pruning_with_material() -> SearchConfig {
+        SearchConfig {
+            late_move_pruning_material: true,
+            ..pruning()
         }
     }
 
@@ -1438,6 +1448,32 @@ mod tests {
             s.eval.is_none() && s.history_max.is_none(),
             "the refused gate computed the features"
         );
+    }
+
+    /// A side with only pawns beside its king has its late quiet scouted
+    /// where the margin alone would skip it, and the reduction is left as it
+    /// was. A side with a piece is skipped with the switch on or off.
+    #[test]
+    fn the_pruning_asks_for_a_piece_beside_the_pawns() {
+        let (alpha, beta): (Score, Score) = (20_000, 20_001);
+        for (fen, name, gated) in [
+            (
+                "7k/8/8/8/P7/8/8/7K w - - 0 1",
+                "a4a5",
+                Verdict::Scout(DEEP_REDUCTION),
+            ),
+            (fens::A_CAPTURE_AND_QUIETS, "a4a5", Verdict::Skip),
+        ] {
+            let mut on = Stand::new(fen, pruning_with_material());
+            let quiet = play_named(&on.board, name);
+            assert_eq!(on.verdict(&quiet, 10, 6, alpha, beta), gated, "{fen}");
+            let mut off = Stand::new(fen, pruning());
+            assert_eq!(
+                off.verdict(&quiet, 10, 6, alpha, beta),
+                Verdict::Skip,
+                "{fen}"
+            );
+        }
     }
 
     /// Off the switch the amount is the two constants the table replaced,

@@ -595,6 +595,9 @@ search_config! {
     /// the static evaluation stands a margin under beta. Rides on
     /// `late_move_reductions`.
     late_move_pruning: true,
+    /// Whether that skip is refused to a side with only pawns beside its
+    /// king, as the shallow rules are. Rides on `late_move_pruning`.
+    late_move_pruning_material: true,
     /// Whether a late capture the swap prices as losing is scouted
     /// shallower as a late quiet is, by the table's amount alone. Rides on
     /// `late_move_reductions`.
@@ -886,14 +889,16 @@ mod switches {
         };
         let one = |name| SearchConfig::without(name).expect(name);
         let default = nodes(SearchConfig::default());
-        let outers: Vec<(&str, Vec<u64>)> = ["null_move", "late_move_reductions"]
-            .into_iter()
-            .map(|outer| (outer, nodes(one(outer).config())))
-            .collect();
+        let outers: Vec<(&str, Vec<u64>)> =
+            ["null_move", "late_move_reductions", "late_move_pruning"]
+                .into_iter()
+                .map(|outer| (outer, nodes(one(outer).config())))
+                .collect();
         for (outer, inner) in [
             ("null_move", "adaptive_null_move"),
             ("late_move_reductions", "deep_reductions"),
             ("late_move_reductions", "late_move_pruning"),
+            ("late_move_pruning", "late_move_pruning_material"),
             ("late_move_reductions", "losing_capture_reductions"),
             ("late_move_reductions", "reduction_table"),
         ] {
