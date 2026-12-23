@@ -593,8 +593,8 @@ mod evaluate {
         suite_fens, tempo, weigh,
     };
     use crate::board::fens;
-    use crate::misc::{Color, File, coordinate_to_index};
-    use crate::psqt::{eg_value, mg_value, pack};
+    use crate::misc::{Color, File, Piece, coordinate_to_index};
+    use crate::psqt::{PieceSquareTables, eg_value, mg_value, pack};
     use pretty_assertions::assert_eq;
     use std::collections::{HashMap, HashSet};
 
@@ -721,6 +721,128 @@ mod evaluate {
                 "the advanced pawn scored {} and the one at home {}",
                 eval(&advanced),
                 eval(&home)
+            );
+        }
+    }
+
+    /// The endgame half of what a white pawn is worth across the three terms
+    /// that price a passer by where it stands: its square, the pawn structure
+    /// and the passed pawn squares. `None` where the pawn is not free: a king
+    /// on it or ahead of it on its file, or their king beside its stop. The
+    /// kings' own table entries are left out, since both sides of a
+    /// comparison have them.
+    fn free_passer(pawn: u8, own_king: u8, their_king: u8) -> Option<i32> {
+        let blocked = |king: u8| king % 8 == pawn % 8 && king >= pawn;
+        let beside = |a: u8, b: u8| (a / 8).abs_diff(b / 8).max((a % 8).abs_diff(b % 8)) <= 1;
+        if blocked(own_king) || blocked(their_king) || beside(their_king, pawn + 8) {
+            return None;
+        }
+        let mut squares = [None; 64];
+        squares[usize::from(pawn)] = Some('P');
+        squares[usize::from(own_king)] = Some('K');
+        squares[usize::from(their_king)] = Some('k');
+        let ranks: Vec<String> = squares
+            .chunks(8)
+            .rev()
+            .map(|rank| rank.iter().map(|s| s.unwrap_or('1')).collect())
+            .collect();
+        let board = Board::from_fen(&format!("{} b - - 0 1", ranks.join("/"))).unwrap();
+        let square = PieceSquareTables::TABLES.get_value(pawn.into(), Piece::Pawn, Color::White);
+        let squares = passer_squares::fold(&board, passer_squares::passers(&board));
+        Some(eg_value(square + pawn_structure::fold(&board) + squares))
+    }
+
+    /// The least a free passer gains in the ending by standing a rank further
+    /// on, from relative rank `from` counted from one, over every file and
+    /// every placement of the two kings that leaves it free on both ranks,
+    /// with how many placements that was.
+    fn least_gain(from: u8) -> (i32, usize) {
+        let mut least = i32::MAX;
+        let mut read = 0;
+        for pawn in (from - 1) * 8..from * 8 {
+            for own_king in 0..64 {
+                for their_king in 0..64 {
+                    let apart = (own_king / 8u8).abs_diff(their_king / 8) > 1
+                        || (own_king % 8u8).abs_diff(their_king % 8) > 1;
+                    if !apart {
+                        continue;
+                    }
+                    if let (Some(behind), Some(ahead)) = (
+                        free_passer(pawn, own_king, their_king),
+                        free_passer(pawn + 8, own_king, their_king),
+                    ) {
+                        least = least.min(ahead - behind);
+                        read += 1;
+                    }
+                }
+            }
+        }
+        (least, read)
+    }
+
+    /// A free passer is worth no less in the ending on the seventh than on
+    /// the sixth, wherever the two kings stand. The terms were fitted one at
+    /// a time and none of them is ordered on its own: the pawn structure's
+    /// seventh is under its sixth, and the passed pawn squares pay the sixth
+    /// more for a distant king. So the order is asked of the three together.
+    /// It is exact at zero, which is what makes the free path's 89 the least
+    /// weight that does it. The pair term and the king shelter also move with
+    /// the pawn and are not in it. In the whole evaluation 1,466 of the
+    /// placements still fall, by up to 50.
+    #[test]
+    fn a_free_passer_on_the_seventh_is_worth_no_less_than_on_the_sixth() {
+        let (least, read) = least_gain(6);
+        assert_eq!(read, 23_852);
+        assert_eq!(least, 0);
+    }
+
+    /// The same down the board, as the weights stand. Two steps still drop a
+    /// little and are left as fitted. An a or h pawn loses 2 from the second
+    /// to the third, both ranks the passed pawn squares do not read. From the
+    /// fourth to the fifth, 302 of 21,510 placements lose up to 10, all with
+    /// their king within two steps of the queening square: the pawn walks
+    /// toward it and away from its own king, which is what those weights say.
+    #[test]
+    fn a_free_passer_gains_with_its_rank_but_for_two_small_drops() {
+        assert_eq!(
+            [2, 3, 4, 5].map(|rank| least_gain(rank).0),
+            [-2, 1, -10, 41]
+        );
+    }
+
+    /// The same order asked of the whole evaluation, for the bare pawn ending
+    /// it was found in: a white pawn on d4 to d7 and the king on b2, by how
+    /// far the other king stands from the queening square. The pair term is
+    /// in this one, which the order above leaves out, so it holds for this
+    /// file and this king and not for every placement.
+    #[cfg_attr(
+        feature = "machine-test",
+        ignore = "the order is the fitted pair term's as well"
+    )]
+    #[test]
+    fn the_evaluation_orders_the_free_d_pawn_by_rank_as_the_king_goes_away() {
+        // f6, f5, h4, h3, h2 and h1: two to seven steps from d8
+        for (distance, king) in [(2, 45u8), (3, 37), (4, 31), (5, 23), (6, 15), (7, 7)] {
+            let scores = [4, 5, 6, 7].map(|rank| {
+                let rows: Vec<String> = (0..8u8)
+                    .rev()
+                    .map(|row| {
+                        (0..8u8)
+                            .map(|file| match row * 8 + file {
+                                9 => 'K',
+                                square if square == king => 'k',
+                                square if square == (rank - 1) * 8 + 3 => 'P',
+                                _ => '1',
+                            })
+                            .collect()
+                    })
+                    .collect();
+                let fen = format!("{} b - - 0 1", rows.join("/"));
+                -eval(&Board::from_fen(&fen).unwrap())
+            });
+            assert!(
+                scores.is_sorted(),
+                "the king {distance} steps from d8: {scores:?}"
             );
         }
     }
