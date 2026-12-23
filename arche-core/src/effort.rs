@@ -85,7 +85,8 @@ pub struct Event {
     /// records back without them.
     pub key: u64,
     pub fen: String,
-    /// The check extension included.
+    /// The depth the node was searched to, the check extension and the
+    /// internal iterative reduction included.
     pub depth: u8,
     pub cut: bool,
     /// Nodes spent under this node, quiescence included.

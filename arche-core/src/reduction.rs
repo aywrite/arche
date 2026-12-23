@@ -99,7 +99,8 @@ pub struct Event {
     /// side to move is the side the move was played against, so a score
     /// searched from it is negated before it is read beside `alpha`.
     pub fen: String,
-    /// The depth of the node that reduced, the check extension included.
+    /// The depth of the node that reduced, the check extension and the
+    /// internal iterative reduction included.
     /// The move was denied a search at `depth - 1`, which the replay
     /// searches the fen to.
     pub depth: u8,

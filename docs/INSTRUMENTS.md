@@ -219,7 +219,8 @@ alpha on a move the scout wrote off. Anything else is `harmless`.
 
 Each row is `depth window index searched generated history history_max killer
 tt eval_beta alpha_gap alpha scout cost reference label reduction fen`. `depth`
-is the reducing node's, its check extension included. `index`, `searched`,
+is the reducing node's, its check extension and its internal iterative
+reduction included. `index`, `searched`,
 `generated`, `history`, `history_max` and `tt` are the census's columns, read
 at the decision; `history_max` is read once, at the first move of the node the
 ledger records, and held. `killer` says whether the move stood in a
@@ -326,6 +327,14 @@ where it has one, and the key covers neither the fifty move counter nor the move
 number, so the two sides at one key can carry different ones. The events are
 offered where the census offers them, so quiescence and the root are out of
 scope here too.
+
+The depth in the key is the one the node was searched to. A node internal
+iterative reduction took a ply off on one side alone is therefore two rows,
+an `only_off` at one depth and an `only_on` a ply lower, and no effort need
+have moved between them. With `off internal_iterative_reductions` that is most
+of the `only_` rows from depth four up, so read that run by its position lines
+and totals. Any other switch can show a few, since which nodes are reduced
+depends on what each side's table holds.
 
 The run ends with a line per depth and a line per position. **The depth line's
 `nodes on` and `nodes off` are exact and not sampled**: every offered event is

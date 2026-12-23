@@ -616,8 +616,8 @@ mod tests {
             ],
             [
                 [182_505, 7_085, 22_788, 535, 0, 287, 0],
-                [9_884, 762, 2_560, 57, 28, 0, 0],
-                [12_821, 981, 3_325, 3, 0, 0, 47],
+                [9_776, 760, 2_519, 57, 28, 0, 0],
+                [12_449, 999, 3_256, 3, 0, 0, 32],
             ],
             "nodes, cutoffs, stores, tainted, tcuts, refused, skipped"
         );
@@ -833,24 +833,24 @@ mod tests {
         assert_eq!(
             counted,
             vec![
-                ("start", 687_863),
-                ("italian", 1_304_659),
-                ("ruy lopez", 550_679),
-                ("kiwipete", 1_691_629),
-                ("perft 4", 2_506_770),
-                ("promotions", 997_074),
-                ("middlegame", 455_781),
-                ("sharp middlegame", 408_858),
+                ("start", 380_394),
+                ("italian", 1_039_631),
+                ("ruy lopez", 412_971),
+                ("kiwipete", 1_322_201),
+                ("perft 4", 1_365_500),
+                ("promotions", 960_783),
+                ("middlegame", 470_620),
+                ("sharp middlegame", 512_472),
                 ("bratko kopec 1", 11_568),
                 ("wac 4", 1_516),
-                ("rook and pawns", 186_644),
-                ("tarrasch", 184_494),
-                ("lucena", 1_466_582),
-                ("philidor", 191_135),
-                ("minor endgame", 174_212),
-                ("queen endgame", 360_712),
-                ("king and pawn", 34_240),
-                ("trebuchet", 27_235),
+                ("rook and pawns", 202_787),
+                ("tarrasch", 121_447),
+                ("lucena", 237_975),
+                ("philidor", 197_384),
+                ("minor endgame", 120_696),
+                ("queen endgame", 316_185),
+                ("king and pawn", 33_528),
+                ("trebuchet", 32_012),
             ]
         );
     }
