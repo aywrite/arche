@@ -736,7 +736,8 @@ pub struct TranspositionTable {
 
 /// What an entry holds for the static evaluation when the node that stored
 /// it did not evaluate: a node in check, one the shortcuts' gates turned
-/// away before they evaluated, and the root's own stores. No evaluation
+/// away before they evaluated (one too shallow for the improving test, with
+/// that on), and the root's own stores. No evaluation
 /// comes near it.
 ///
 /// An entry holds the raw evaluation, which is a function of the position

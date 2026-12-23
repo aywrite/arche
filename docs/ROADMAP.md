@@ -13,8 +13,10 @@ worth doing.
 - the rest of the late move reductions. How far a late quiet is scouted back is read
   off a table by the node's depth and the move's index, which took +19 ±11 over 2,000
   games at 10+0.1, and the losing captures are scouted by the same table, which took
-  +13 ±8 over 3,500. Reading the history table for which moves are reduced, rather
-  than for how far (measured and rejected below), is what remains
+  +13 ±8 over 3,500. A node whose static evaluation is not improving adds a ply from
+  depth five. What remains is reading that flag in reverse futility and the late move
+  count, and reading the history table for which moves are reduced, rather than for how
+  far (measured and rejected below)
 - the rest of evaluation: the rest of king safety, the rest of pawn structure, and special
   cases such as the bishop pair and open files. Mobility has been fitted three times. The
   first fit read 1,812 games and rounded six of the eight weights to zero; the second read

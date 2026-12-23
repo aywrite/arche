@@ -420,6 +420,52 @@ mod search {
         }
     }
 
+    /// The comparison is with the same side's last evaluation: two plies up,
+    /// or four where that one was in check. A level evaluation is not a rise.
+    #[test]
+    fn a_node_improves_on_its_sides_last_evaluation() {
+        use crate::transposition::NO_EVAL;
+        const DEEP: u8 = crate::late_move::IMPROVING_MIN_DEPTH;
+        let mut e = engine(Board::new());
+        e.board.line_ply = 4;
+        // the evaluations four and two plies up, and whether 50 rises on them
+        for (four, two, rises) in [
+            (NO_EVAL, NO_EVAL, true),
+            (NO_EVAL, 49, true),
+            (NO_EVAL, 50, false),
+            (49, 51, false),
+            (51, 49, true),
+            (51, NO_EVAL, false),
+            (49, NO_EVAL, true),
+        ] {
+            e.static_evals[0] = four;
+            e.static_evals[2] = two;
+            let mut eval = Some(50);
+            assert_eq!(
+                e.improving(DEEP, false, false, &mut eval),
+                rises,
+                "{four} {two}"
+            );
+            assert_eq!(e.static_evals[4], 50);
+        }
+        // in check there is no evaluation to stand on, and the stale one goes
+        assert!(e.improving(DEEP, true, false, &mut Some(50)));
+        assert_eq!(e.static_evals[4], NO_EVAL);
+        // under the floor none is computed
+        let mut eval = None;
+        assert!(e.improving(DEEP - 1, false, false, &mut eval));
+        assert_eq!((eval, e.static_evals[4]), (None, NO_EVAL));
+        // from the floor up it is, and handed back to the node
+        e.improving(DEEP, false, false, &mut eval);
+        assert_eq!(eval, Some(e.eval()));
+        // the node searched again without a move leaves it there
+        assert!(e.improving(DEEP - 1, false, true, &mut None));
+        assert_eq!(Some(e.static_evals[4]), eval);
+        // no ply two up
+        e.board.line_ply = 1;
+        assert!(e.improving(DEEP, false, false, &mut Some(-900)));
+    }
+
     #[test]
     fn a_losing_position_is_still_losing_with_a_warm_table() {
         // a search of another position first once left entries that made

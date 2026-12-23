@@ -393,7 +393,7 @@ impl Report {
 /// has measured nothing until the reader knows how many chances it had.
 ///
 /// Not yet columns, each waiting on plumbing outside this module: whether
-/// the side to move is improving, the table entry's bound and depth at the
+/// the side to move is improving (known from depth five alone), the table entry's bound and depth at the
 /// node, and whether the node stood on the line to the root.
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
