@@ -257,6 +257,13 @@ of these again without saying what is different this time.
   held-out positions before any games, and measures correcting the leaf and
   correcting the gates separately before together. The pawn key the arm was
   built on landed on its own.
+
+  That re-ask was run in November 2026 on another key: a table of 64 entries a side, by the
+  size of the pair term's accumulator, kept through a game. The gates were closed offline.
+  The clamp and margin chosen on the games suite (64 centipawns, 125 a ply) crossed beta 432
+  times at depth one on the tactical suite, against 365 for the raw evaluation. Correcting
+  only what quiet futility and late move pruning read lost -14 ±15 over 1,000 games at
+  10+0.1 against f6f27ff (sprt [0, 10] failed at LLR -3.13).
 - Correcting the evaluation reverse futility reads by a table entry's score and
   bound (a stored floor above the evaluation raised it before the margin was
   measured). Inconclusive at the game cap, +6 ±11 over 1,980 games at 5+0.05
