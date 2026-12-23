@@ -62,7 +62,7 @@ def test_a_move_is_read_over_the_span_its_last_info_covers():
     # time searched nodes nobody reported. The rate is 500 a second, where
     # nodes over the whole time would say 333
     text = game(CANDIDATE, BASELINE, [(3.0, 1000, 2.0)], [(2.0, 1000)])
-    games, _ = ingame_speed.games_in(text, [CANDIDATE], [BASELINE])
+    games, _, _ = ingame_speed.games_in(text, [CANDIDATE], [BASELINE])
     assert [(g.candidate_nps, g.baseline_nps) for g in games] == [(500, 500)]
 
 
@@ -79,29 +79,29 @@ def test_the_candidate_is_found_on_either_colour():
     ) + game(
         BASELINE, CANDIDATE, [(1.0, 1000), (1.0, 1000)], [(1.0, 1100), (1.0, 1100)]
     )
-    games, skipped = ingame_speed.games_in(text, [CANDIDATE], [BASELINE])
+    games, skipped, _ = ingame_speed.games_in(text, [CANDIDATE], [BASELINE])
     assert skipped == 0
     assert [(g.candidate_nps, g.baseline_nps) for g in games] == [(1100, 1000)] * 2
 
 
 def test_an_engine_is_named_by_its_sha_whole_or_short():
     text = game(CANDIDATE[:9], BASELINE, [(1.0, 10)], [(1.0, 10)])
-    games, _ = ingame_speed.games_in(text, [CANDIDATE], [BASELINE])
+    games, _, _ = ingame_speed.games_in(text, [CANDIDATE], [BASELINE])
     assert len(games) == 1
     # and a game between other engines is not counted
-    games, _ = ingame_speed.games_in(text, ["d" * 40], [BASELINE])
+    games, _, _ = ingame_speed.games_in(text, ["d" * 40], [BASELINE])
     assert games == []
 
 
 def test_a_run_that_named_its_sides_by_ref_is_read_by_those_names():
     # a run given a branch and a tag writes those into the games, not shas
     text = game("claude/some-branch", "v0.4.5", [(1.0, 1100)], [(1.0, 1000)])
-    games, _ = ingame_speed.games_in(
+    games, _, _ = ingame_speed.games_in(
         text, ["claude/some-branch", CANDIDATE], ["v0.4.5", BASELINE]
     )
     assert [(g.candidate_nps, g.baseline_nps) for g in games] == [(1100, 1000)]
     # and a name is matched whole unless both are shas
-    games, _ = ingame_speed.games_in(text, ["claude/some"], ["v0.4"])
+    games, _, _ = ingame_speed.games_in(text, ["claude/some"], ["v0.4"])
     assert games == []
 
 
@@ -115,13 +115,13 @@ def test_sides_that_share_a_name_are_refused(tmp_path, capsys):
 def test_a_game_whose_comments_miss_a_ply_is_left_out():
     # a missing comment would credit every later ply to the other side
     text = game(CANDIDATE, BASELINE, [(1.0, 100)], [(1.0, 100)], plies=5)
-    games, skipped = ingame_speed.games_in(text, [CANDIDATE], [BASELINE])
+    games, skipped, _ = ingame_speed.games_in(text, [CANDIDATE], [BASELINE])
     assert (games, skipped) == ([], 1)
 
 
 def test_a_side_that_barely_thought_is_left_out():
     text = game(CANDIDATE, BASELINE, [(0.4, 100)], [(2.0, 100)])
-    games, skipped = ingame_speed.games_in(text, [CANDIDATE], [BASELINE])
+    games, skipped, _ = ingame_speed.games_in(text, [CANDIDATE], [BASELINE])
     assert (games, skipped) == ([], 1)
 
 
@@ -166,3 +166,14 @@ def test_past_the_exact_count_the_bound_is_the_normal_one(monkeypatch):
         assert exact - 1 <= approximate <= exact
     # and a match's worth of games does not overflow
     assert speed.signed_rank_depth(5000) > 0
+
+
+def test_games_under_other_names_are_counted_and_said():
+    # a run that renamed its engines would otherwise read as one that played
+    # nothing
+    text = game("master", BASELINE, [(1.0, 100)], [(1.0, 100)])
+    games, skipped, strangers = ingame_speed.games_in(text, [CANDIDATE], [BASELINE])
+    assert (games, skipped, strangers) == ([], 0, 1)
+    said = "\n".join(ingame_speed.report(games, skipped, strangers))
+    assert "1 games name an engine that is neither side" in said
+    assert "neither side" not in "\n".join(ingame_speed.report(games, 0))
