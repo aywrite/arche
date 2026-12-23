@@ -25,7 +25,9 @@
 //! scout of a move the skip keeps gets an extra ply when the move's index
 //! reaches a floor rising with depth. The ply is added to the amount rather
 //! than naming a depth, so the table's depth scaling carries it. `amount`
-//! reads the plies off a table by depth and index.
+//! reads the plies off a table by depth and index. From
+//! `IMPROVING_MIN_DEPTH` a node whose static evaluation has not risen since
+//! its side's last turn adds a ply to every scout.
 //!
 //! `features` derives the reduction ledger's columns once, for the ledger
 //! and the forced decision instrument. The gate reads none of them.
@@ -73,6 +75,13 @@ pub(crate) const DEEP_REDUCTION_MIN_DEPTH: u8 = DEEP_REDUCTION + 2;
 // The gate's extra ply over the flat amount, written as the difference so
 // the table cannot drift from the pair of constants it replaced.
 const DEEP_REDUCTION_BONUS: u8 = DEEP_REDUCTION - LATE_MOVE_REDUCTION;
+// The shallowest node whose late moves lose a ply more when its static
+// evaluation is not improving. On late quiets sampled over 259 positions at
+// depth 13, the extra ply missed as many good moves under this depth
+// whichever way the evaluation went, and at five and six it missed 0.06% where
+// the evaluation did not rise against 0.14% where it did.
+pub(crate) const IMPROVING_MIN_DEPTH: u8 = 5;
+const IMPROVING_BONUS: u8 = 1;
 // The deepest node either shallow rule decides: a ply under the deep
 // skip's floor, so the two never decide at one depth.
 pub(crate) const SHALLOW_MAX_DEPTH: u8 = DEEP_REDUCTION_MIN_DEPTH - 1;
@@ -169,8 +178,8 @@ pub(crate) struct Search<'a> {
 /// not held, since the loop sorts it under the decision; the calls that
 /// read it are handed it.
 pub(crate) struct Rules {
-    /// The node's static evaluation: what the table's entry held or the
-    /// shortcuts read, or none until the first move that needs it. The
+    /// The node's static evaluation: what the table's entry held, or
+    /// what `improving` or the shortcuts computed, or none until the first move that needs it. The
     /// recorders take their own, so a node the gate never reaches never
     /// computes one.
     pub(crate) eval: Option<Score>,
@@ -549,13 +558,16 @@ impl Admission {
 
 /// The gate: whether a move `Rules::reduces` accepted is skipped, or
 /// scouted a ply shallower than the amount alone would give it. A losing
-/// capture takes the amount alone: the skip's margin and the deeper
+/// capture takes neither: the skip's margin and the deeper
 /// scout's index floor were both chosen on rows of quiet moves. The skip is
 /// asked first, off the evaluation's margin under beta. Both need the depth
 /// where the deeper scout keeps its full width ply, and neither is offered
 /// a move that gives check, since checks measured as the scout's blind
 /// spot. The check test runs last because the slider probes cost more than
 /// everything before it.
+///
+/// The ply for a node that is not improving is the node's and not the
+/// move's, so every scout takes it, a losing capture's and a check's too.
 pub(crate) fn decide_admitted(
     search: &Search,
     node: &Node,
@@ -563,7 +575,8 @@ pub(crate) fn decide_admitted(
     m: &Play,
 ) -> Verdict {
     let searched = node.answer.searched;
-    let plain = || Verdict::Scout(amount(search.config, node.depth, searched, 0));
+    let falling = falling_bonus(search.config, node);
+    let plain = || Verdict::Scout(amount(search.config, node.depth, searched, falling));
     if (!search.config.deep_reductions && !search.config.late_move_pruning)
         || node.depth < DEEP_REDUCTION_MIN_DEPTH
         || m.capture.is_some()
@@ -592,10 +605,20 @@ pub(crate) fn decide_admitted(
             search.config,
             node.depth,
             searched,
-            DEEP_REDUCTION_BONUS,
+            DEEP_REDUCTION_BONUS + falling,
         ));
     }
     plain()
+}
+
+/// The ply every scout at the node gives up when its static evaluation is
+/// not improving, or none.
+fn falling_bonus(config: &SearchConfig, node: &Node) -> u8 {
+    if config.improving_reductions && !node.improving && node.depth >= IMPROVING_MIN_DEPTH {
+        IMPROVING_BONUS
+    } else {
+        0
+    }
 }
 
 /// Whether the skip leaves a late quiet unsearched: the node's evaluation
@@ -617,8 +640,8 @@ fn deepens(depth: u8, searched: usize) -> bool {
     searched >= DEEP_INDEX_FLOOR + DEEP_INDEX_SLOPE * usize::from(depth - DEEP_REDUCTION_MIN_DEPTH)
 }
 
-/// How many plies shallower the scout runs. `bonus` is the gate's ply,
-/// added to the amount for the reason the module doc gives.
+/// How many plies shallower the scout runs. `bonus` is the gate's ply and
+/// the node's for not improving, added to the amount for the reason the module doc gives.
 ///
 /// The clamp keeps `depth - 1 - reduction` at one or more, so the scout
 /// keeps a full width ply. It is applied after the bonus because the
@@ -686,10 +709,10 @@ fn denominator(search: &Search, rules: &mut Rules, moves: &[Play]) -> i32 {
 mod tests {
     use super::{
         DEEP_INDEX_FLOOR, DEEP_INDEX_SLOPE, DEEP_REDUCTION, DEEP_REDUCTION_BONUS,
-        DEEP_REDUCTION_MIN_DEPTH, Features, LATE_MOVE_COUNT, LATE_MOVE_MIN_DEPTH,
-        LATE_MOVE_REDUCTION, LATE_MOVE_THRESHOLD, QUIET_FUTILITY_MARGIN, REDUCTION, Rules,
-        SHALLOW_MAX_DEPTH, SKIP_MARGIN_BASE, SKIP_MARGIN_SLOPE, Search, Verdict, admission, amount,
-        decide, features, survives_shallow,
+        DEEP_REDUCTION_MIN_DEPTH, Features, IMPROVING_BONUS, IMPROVING_MIN_DEPTH, LATE_MOVE_COUNT,
+        LATE_MOVE_MIN_DEPTH, LATE_MOVE_REDUCTION, LATE_MOVE_THRESHOLD, QUIET_FUTILITY_MARGIN,
+        REDUCTION, Rules, SHALLOW_MAX_DEPTH, SKIP_MARGIN_BASE, SKIP_MARGIN_SLOPE, Search, Verdict,
+        admission, amount, decide, features, survives_shallow,
     };
     use crate::board::{Board, MoveList, fens, play_named};
     use crate::census::Table;
@@ -795,6 +818,7 @@ mod tests {
         moves: MoveList,
         /// The node's facts besides its depth and bounds.
         in_check: bool,
+        improving: bool,
         root_bounds: RootBounds,
         ply: Option<usize>,
         tt: Table,
@@ -812,6 +836,7 @@ mod tests {
                 config,
                 moves,
                 in_check: false,
+                improving: true,
                 root_bounds: RootBounds::Neither,
                 ply: None,
                 tt: Table::Miss,
@@ -832,7 +857,7 @@ mod tests {
         /// A node as the move loop builds it, with the rules seeded with
         /// the memos the stand holds.
         fn node(&self, depth: u8, alpha: Score, beta: Score) -> (Node, Rules) {
-            let node = Node::open(
+            let mut node = Node::open(
                 depth,
                 self.in_check,
                 self.ply,
@@ -841,6 +866,7 @@ mod tests {
                 None,
                 FailSoft::open(alpha, beta, self.root_bounds, Taint::default()),
             );
+            node.improving = self.improving;
             let mut rules = Rules::new(&self.search(), &node, self.eval);
             rules.history_max = self.history_max;
             (node, rules)
@@ -1135,7 +1161,7 @@ mod tests {
     }
 
     #[test]
-    fn a_losing_capture_takes_the_amount_alone() {
+    fn a_losing_capture_takes_neither_the_skip_nor_the_deeper_scout() {
         // bounds that skip the quiet, and an index that would give a kept
         // quiet the deeper scout: the capture is neither skipped nor
         // deepened
@@ -1558,6 +1584,54 @@ mod tests {
             DEEP_REDUCTION,
             "the shallow corner is what the constants did"
         );
+    }
+
+    /// The node's ply falls on every scout from its floor up: a quiet's, a
+    /// deepened quiet's, a check's and a losing capture's. An improving
+    /// node, a depth under the floor and the switch off leave the amount.
+    #[test]
+    fn a_node_that_is_not_improving_scouts_a_ply_shallower() {
+        const DEPTH: u8 = IMPROVING_MIN_DEPTH;
+        // an eval standing far over beta, nowhere near the skip's margin
+        let (alpha, beta): (Score, Score) = (-5_000, -4_999);
+        let off = SearchConfig::without("improving_reductions")
+            .expect("a switch")
+            .config();
+        let scout_in = |fen, config, improving, name: &str, searched, depth| {
+            let mut s = Stand::new(fen, config);
+            s.improving = improving;
+            let m = play_named(&s.board, name);
+            match s.verdict(&m, searched, depth, alpha, beta) {
+                Verdict::Scout(reduction) => reduction,
+                Verdict::Skip => panic!("{name} was skipped"),
+            }
+        };
+        let on = SearchConfig::default();
+        // two over the floor, where the clamp hides no ply
+        let depth = DEPTH + 2;
+        let past = DEEP_INDEX_FLOOR + DEEP_INDEX_SLOPE * usize::from(depth);
+        assert!(super::deepens(depth, past) && !super::deepens(depth, LATE_MOVE_THRESHOLD));
+        const QUIETS: &str = fens::A_CAPTURE_AND_QUIETS;
+        for (fen, name, searched) in [
+            (QUIETS, "a4a5", LATE_MOVE_THRESHOLD),
+            (QUIETS, "a4a5", past),
+            (QUIETS, "a4a8", past),
+            (A_LOSING_CAPTURE, "a4e4", past),
+        ] {
+            let scout = |config, improving| scout_in(fen, config, improving, name, searched, depth);
+            let rising = scout(on, true);
+            assert!(rising > 0, "{name} is not reduced");
+            assert_eq!(
+                scout(on, false),
+                rising + IMPROVING_BONUS,
+                "{name} at index {searched}"
+            );
+            assert_eq!(scout(off, false), rising, "off");
+        }
+        let at =
+            |improving, depth| scout_in(QUIETS, on, improving, "a4a5", LATE_MOVE_THRESHOLD, depth);
+        assert_eq!(at(false, DEPTH), at(true, DEPTH) + IMPROVING_BONUS);
+        assert_eq!(at(false, DEPTH - 1), at(true, DEPTH - 1), "under the floor");
     }
 
     /// The features the ledger records read the node as it stands. The

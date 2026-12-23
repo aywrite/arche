@@ -305,6 +305,10 @@ pub(crate) struct Node {
     /// reduction included.
     pub(crate) depth: u8,
     pub(crate) in_check: bool,
+    /// Whether the static evaluation stands above the one at the same side's
+    /// last turn. Read only by the late move reduction, from
+    /// `IMPROVING_MIN_DEPTH` up; true where nothing says otherwise.
+    pub(crate) improving: bool,
     /// The ply the quiet memories are read at, or none.
     pub(crate) ply: Option<usize>,
     pub(crate) tt: census::Table,
@@ -332,6 +336,7 @@ impl Node {
         Self {
             depth,
             in_check,
+            improving: true,
             ply,
             tt,
             entered_at,
@@ -613,9 +618,13 @@ search_config! {
     /// `late_move_reductions`.
     late_move_pruning: true,
     /// Whether a late capture the swap prices as losing is scouted
-    /// shallower as a late quiet is, by the table's amount alone. Rides on
+    /// shallower as a late quiet is, by the table's amount. Rides on
     /// `late_move_reductions`.
     losing_capture_reductions: true,
+    /// Whether a late move at depth five and up is scouted a ply shallower
+    /// still when the node's static evaluation is not improving. Rides on
+    /// `late_move_reductions`.
+    improving_reductions: true,
     /// Whether a quiet move at depths one to three is dropped when the
     /// static evaluation plus a margin a ply cannot reach alpha.
     quiet_futility: true,
@@ -913,6 +922,7 @@ mod switches {
             ("late_move_reductions", "deep_reductions"),
             ("late_move_reductions", "late_move_pruning"),
             ("late_move_reductions", "losing_capture_reductions"),
+            ("late_move_reductions", "improving_reductions"),
             ("late_move_reductions", "reduction_table"),
         ] {
             assert_ne!(nodes(one(inner).config()), default, "{inner} did nothing");
@@ -1278,6 +1288,11 @@ pub struct AlphaBeta {
     /// reset: the bench reads it from an engine made for the one search.
     quiescence_nodes: u64,
     ordering: MoveOrdering,
+    /// The static evaluation of each node on the line, by ply, or `NO_EVAL`
+    /// where the side to move was in check or none was asked for. A node
+    /// writes its own before it searches a child, so a read at an earlier
+    /// ply is always of the line under way.
+    static_evals: [Score; MAX_PLY as usize],
     /// The leaf terms' memos. Never cleared between searches: an entry is
     /// read only against the key that wrote it.
     caches: eval::Caches,
@@ -1391,6 +1406,7 @@ impl AlphaBeta {
             next_check: 0,
             stop: None,
             quiescence_nodes: 0,
+            static_evals: [NO_EVAL; MAX_PLY as usize],
             ordering: MoveOrdering::new(),
             caches: eval::Caches::default(),
             sampler: None,
@@ -2259,8 +2275,8 @@ impl AlphaBeta {
     ///
     /// `eval_memo` is filled wherever the gates passed and an evaluation
     /// was read, fired or not, so the move loop does not evaluate twice. It
-    /// arrives filled where the node's table entry held the evaluation, and
-    /// is then read rather than computed. Alpha is read only for the open
+    /// arrives filled where the node's table entry held the evaluation or
+    /// `improving` computed it, and is then read rather than computed. Alpha is read only for the open
     /// window and by the instruments.
     // two arguments past clippy's limit: the root bounds and the evaluation
     // handed back to the loop.
@@ -2922,6 +2938,52 @@ impl AlphaBeta {
         }
     }
 
+    /// Whether the node's static evaluation stands above the one two plies
+    /// up, where the same side was to move, or four plies up when that side
+    /// was in check at two. With neither to compare it counts as improving,
+    /// as a node in check does: the late move reduction reaches no node in
+    /// check, and the plain amount is the one to fall back on.
+    ///
+    /// Writes the node's evaluation on the line's stack, and computes it
+    /// only from `IMPROVING_MIN_DEPTH` up. A node that deep and out of check
+    /// has a grandparent that deep too, so a shallower node's is never read
+    /// from one that needs it.
+    ///
+    /// `excluded` is a node searching itself again without one move. It runs
+    /// shallower at the same ply, so under the floor it leaves the entry the
+    /// node wrote.
+    fn improving(
+        &mut self,
+        depth: u8,
+        in_check: bool,
+        excluded: bool,
+        eval: &mut Option<Score>,
+    ) -> bool {
+        let ply = self.board.line_ply;
+        if in_check {
+            self.static_evals[ply] = NO_EVAL;
+            return true;
+        }
+        if depth < late_move::IMPROVING_MIN_DEPTH {
+            if !excluded {
+                self.static_evals[ply] = eval.unwrap_or(NO_EVAL);
+            }
+            return true;
+        }
+        let now = match *eval {
+            Some(eval) => eval,
+            None => self.eval(),
+        };
+        *eval = Some(now);
+        self.static_evals[ply] = now;
+        [2, 4]
+            .into_iter()
+            .filter_map(|back| ply.checked_sub(back))
+            .map(|ply| self.static_evals[ply])
+            .find(|&then| then != NO_EVAL)
+            .is_none_or(|then| now > then)
+    }
+
     /// What answers a node under the root before anything is searched: the
     /// fifty move rule and repetition, or the rail. Every node here sits
     /// below the root, so a repetition is a draw either side can take; at
@@ -3091,12 +3153,15 @@ impl AlphaBeta {
             Probe::Miss => None,
         };
         let mut taint = Taint::default();
-        // the node's static evaluation, filled by the shortcuts and read by
-        // the late move decision, or found in the table's entry. The entry's
+        // the node's static evaluation, found in the table's entry or filled
+        // by `improving` or the shortcuts, and read by the late move
+        // decision. The entry's
         // floor is read from the probe's entry too
         let table_eval = found.eval();
         let mut eval: Option<Score> = (table_eval != NO_EVAL).then_some(table_eval);
         let floor = found.floor(self.board.line_ply);
+        let improving = !self.config.improving_reductions
+            || self.improving(depth, in_check, excluded.is_some(), &mut eval);
         if let Some(value) = self.shortcuts(
             alpha,
             beta,
@@ -3140,6 +3205,7 @@ impl AlphaBeta {
             excluded,
             FailSoft::open(alpha, beta, root_bounds, taint),
         );
+        node.improving = improving;
         if let Some(tt) = table_move {
             let extension = u8::from(self.table_move_is_singular(tt, floor, depth, excluded)?);
             if let Some(value) = self.search_table_move(tt, &mut node, static_eval, extension)? {
@@ -3394,7 +3460,15 @@ impl AlphaBeta {
         self.ordering
             .order(&self.board, &mut moves, pv_play, None, 0);
 
-        // the root reduces nothing
+        // the root reduces nothing, but the nodes two and four plies under it
+        // compare their evaluation with its own
+        if self.config.improving_reductions {
+            self.static_evals[self.board.line_ply] = if self.board.in_check() {
+                NO_EVAL
+            } else {
+                self.eval()
+            };
+        }
         for m in &moves {
             let decision = if answer.searched > 0 {
                 Decision::UNREDUCED
