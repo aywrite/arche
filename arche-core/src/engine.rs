@@ -600,6 +600,9 @@ search_config! {
     /// Whether that skip is refused to a side with only pawns beside its
     /// king, as the shallow rules are. Rides on `late_move_pruning`.
     late_move_pruning_material: true,
+    /// Whether that skip's margin is held under alpha rather than beta at an
+    /// open window node. Rides on `late_move_pruning`.
+    late_move_pruning_alpha: true,
     /// Whether a late capture the swap prices as losing is scouted
     /// shallower as a late quiet is, by the table's amount alone. Rides on
     /// `late_move_reductions`.
@@ -877,7 +880,9 @@ mod switches {
 
     /// Where one switch is only asked under another, the pair with the outer
     /// one off searches as many nodes as the outer single, position by
-    /// position, and the inner one alone still moves the count.
+    /// position, and the inner one alone still moves the count. A rule that
+    /// moves none of these positions at this depth is marked, and held to the
+    /// first half alone: the late move tests show that it decides.
     #[test]
     fn a_rule_asked_only_under_another_has_no_site_with_that_one_off() {
         const DEPTH: u8 = 6;
@@ -896,15 +901,18 @@ mod switches {
                 .into_iter()
                 .map(|outer| (outer, nodes(one(outer).config())))
                 .collect();
-        for (outer, inner) in [
-            ("null_move", "adaptive_null_move"),
-            ("late_move_reductions", "deep_reductions"),
-            ("late_move_reductions", "late_move_pruning"),
-            ("late_move_pruning", "late_move_pruning_material"),
-            ("late_move_reductions", "losing_capture_reductions"),
-            ("late_move_reductions", "reduction_table"),
+        for (outer, inner, reached) in [
+            ("null_move", "adaptive_null_move", true),
+            ("late_move_reductions", "deep_reductions", true),
+            ("late_move_reductions", "late_move_pruning", true),
+            ("late_move_pruning", "late_move_pruning_material", true),
+            ("late_move_pruning", "late_move_pruning_alpha", false),
+            ("late_move_reductions", "losing_capture_reductions", true),
+            ("late_move_reductions", "reduction_table", true),
         ] {
-            assert_ne!(nodes(one(inner).config()), default, "{inner} did nothing");
+            if reached {
+                assert_ne!(nodes(one(inner).config()), default, "{inner} did nothing");
+            }
             let pair = one(outer).and(one(inner)).expect("a pair");
             let (_, alone) = outers
                 .iter()

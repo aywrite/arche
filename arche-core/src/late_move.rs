@@ -21,12 +21,12 @@
 //! reduction scouts a quiet move searched after the fourth, and a capture
 //! the swap prices as losing, with the exemptions `Admission::reduces`
 //! lists. From `DEEP_REDUCTION_MIN_DEPTH` a move is dropped when the static
-//! evaluation stands a margin under beta, the margin growing with depth,
-//! unless the side to move has only pawns beside its king. The scout of a
-//! move the skip keeps gets an extra ply when the move's index reaches a
-//! floor rising with depth. The ply is added to the amount rather than
-//! naming a depth, so the table's depth scaling carries it. `amount` reads
-//! the plies off a table by depth and index.
+//! evaluation stands a margin under beta (under alpha at an open window),
+//! the margin growing with depth, unless the side to move has only pawns
+//! beside its king. The scout of a move the skip keeps gets an extra ply
+//! when the move's index reaches a floor rising with depth. The ply is added
+//! to the amount rather than naming a depth, so the table's depth scaling
+//! carries it. `amount` reads the plies off a table by depth and index.
 //!
 //! `features` derives the reduction ledger's columns once, for the ledger
 //! and the forced decision instrument. The gate reads none of them.
@@ -244,7 +244,7 @@ pub(crate) enum Verdict {
     /// scout: the reduction did not apply.
     Scout(u8),
     /// Not searched at all: the evaluation stands the skip's margin under
-    /// beta.
+    /// the bound it reads.
     Skip,
 }
 
@@ -550,13 +550,14 @@ impl Admission {
 
 /// The gate: whether a move `Rules::reduces` accepted is skipped, or
 /// scouted a ply shallower than the amount alone would give it. A losing
-/// capture takes the amount alone: the skip's margin and the deeper
-/// scout's index floor were both chosen on rows of quiet moves. The skip is
-/// asked first, off the evaluation's margin under beta, and not of a side
-/// with only pawns beside its king. Both need the depth where the deeper
-/// scout keeps its full width ply, and neither is offered a move that gives
-/// check, since checks measured as the scout's blind spot. The check test
-/// runs last because the slider probes cost more than everything before it.
+/// capture takes the amount alone: the skip's margin and the deeper scout's
+/// index floor were both chosen on rows of quiet moves. The skip is asked
+/// first, off the evaluation's margin under the bound `skip_bound` names,
+/// and not of a side with only pawns beside its king. Both need the depth
+/// where the deeper scout keeps its full width ply, and neither is offered
+/// a move that gives check, since checks measured as the scout's blind
+/// spot. The check test runs last because the slider probes cost more than
+/// everything before it.
 pub(crate) fn decide_admitted(
     search: &Search,
     node: &Node,
@@ -573,7 +574,10 @@ pub(crate) fn decide_admitted(
     }
     let eval = i64::from(eval_memo(search.board, &mut rules.eval));
     if search.config.late_move_pruning
-        && under_skip_margin(node.depth, eval - i64::from(node.answer.beta))
+        && under_skip_margin(
+            node.depth,
+            eval - i64::from(skip_bound(search.config, node)),
+        )
         && (!search.config.late_move_pruning_material || search.board.has_non_pawn_material())
     {
         let info = rules.check.get_or_insert_with(|| search.board.check_info());
@@ -600,13 +604,26 @@ pub(crate) fn decide_admitted(
     plain()
 }
 
+/// The bound the skip's margin is held under. A move matters at an open
+/// window once it beats alpha, so that is the bound there, as it stands when
+/// the move is reached. At a zero window the two are a point apart and it is
+/// beta, which the margin was fitted against. Off the switch it is beta at
+/// both.
+fn skip_bound(config: &SearchConfig, node: &Node) -> Score {
+    let (alpha, beta) = (node.answer.alpha, node.answer.beta);
+    if config.late_move_pruning_alpha && i32::from(beta) - i32::from(alpha) > 1 {
+        alpha
+    } else {
+        beta
+    }
+}
+
 /// Whether the skip leaves a late quiet unsearched: the node's evaluation
-/// at least the margin under beta. Alpha is not read, so an open window
-/// node skips as a zero window one does.
-pub(crate) fn under_skip_margin(depth: u8, eval_beta: i64) -> bool {
+/// at least the margin under the bound.
+pub(crate) fn under_skip_margin(depth: u8, eval_bound: i64) -> bool {
     debug_assert!(depth >= DEEP_REDUCTION_MIN_DEPTH);
     let over = i64::from(depth - DEEP_REDUCTION_MIN_DEPTH);
-    eval_beta <= -(SKIP_MARGIN_BASE + SKIP_MARGIN_SLOPE * over)
+    eval_bound <= -(SKIP_MARGIN_BASE + SKIP_MARGIN_SLOPE * over)
 }
 
 /// Whether the gate gives a move the deeper scout's extra ply: by depth
@@ -743,6 +760,14 @@ mod tests {
     fn pruning_with_material() -> SearchConfig {
         SearchConfig {
             late_move_pruning_material: true,
+            ..pruning()
+        }
+    }
+
+    /// `pruning` with the margin held under alpha at an open window.
+    fn pruning_under_alpha() -> SearchConfig {
+        SearchConfig {
+            late_move_pruning_alpha: true,
             ..pruning()
         }
     }
@@ -1380,7 +1405,8 @@ mod tests {
     /// skipped, inside it the move falls through to the deep reduction,
     /// which the index rule gives a tenth move at depths four to six. Three
     /// depths, so the test sees the margin grow with depth rather than only
-    /// fire, and an alpha far under beta skips as a zero window does.
+    /// fire, and with the alpha switch off an alpha far under beta skips as a
+    /// zero window does.
     #[test]
     fn the_pruning_fires_at_its_margin_and_not_a_point_inside_it() {
         let mut s = Stand::new(fens::A_CAPTURE_AND_QUIETS, pruning());
@@ -1473,6 +1499,45 @@ mod tests {
                 Verdict::Skip,
                 "{fen}"
             );
+        }
+    }
+
+    /// At an open window the margin is held under alpha: a move whose node
+    /// stands the margin under beta and not under alpha is scouted, and one
+    /// that stands it under alpha is skipped at any beta. A zero window
+    /// answers as it does with the switch off, on the margin and a point
+    /// inside it.
+    #[test]
+    fn the_pruning_reads_alpha_at_an_open_window() {
+        let mut on = Stand::new(fens::A_CAPTURE_AND_QUIETS, pruning_under_alpha());
+        let mut off = Stand::new(fens::A_CAPTURE_AND_QUIETS, pruning());
+        let quiet = play_named(&on.board, "a4a5");
+        let eval = on.eval();
+        const SEARCHED: usize = 10;
+        for depth in [DEEP_REDUCTION_MIN_DEPTH, 5, 6] {
+            let bound = (eval + margin(depth)) as Score;
+            let scout = Verdict::Scout(DEEP_REDUCTION);
+            for beta in [bound + 2, bound + 300] {
+                assert_eq!(
+                    on.verdict(&quiet, SEARCHED, depth, bound, beta),
+                    Verdict::Skip
+                );
+                assert_eq!(
+                    on.verdict(&quiet, SEARCHED, depth, bound - 1, beta),
+                    scout,
+                    "beta {beta}"
+                );
+                assert_eq!(
+                    off.verdict(&quiet, SEARCHED, depth, bound - 1, beta),
+                    Verdict::Skip
+                );
+            }
+            for (alpha, beta) in [(bound - 1, bound), (bound - 2, bound - 1)] {
+                assert_eq!(
+                    on.verdict(&quiet, SEARCHED, depth, alpha, beta),
+                    off.verdict(&quiet, SEARCHED, depth, alpha, beta)
+                );
+            }
         }
     }
 
