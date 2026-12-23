@@ -259,6 +259,12 @@ impl Found {
         self.0.map_or(NO_EVAL, |pv| pv.static_eval)
     }
 
+    /// The depth the entry was stored at, whatever its bound.
+    #[cfg(test)]
+    pub(crate) fn depth(self) -> Option<u8> {
+        self.0.map(|pv| pv.depth)
+    }
+
     /// The floor the entry puts under the position, where its bound is a
     /// floor or the truth, or none on a miss or a ceiling. The score is made
     /// relative to the root at `line_ply`.

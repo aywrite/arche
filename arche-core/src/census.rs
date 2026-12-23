@@ -146,7 +146,8 @@ pub struct Cut {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Event {
     pub fen: String,
-    /// The check extension included.
+    /// The depth the node was searched to, the check extension and the
+    /// internal iterative reduction included.
     pub depth: u8,
     pub window: Window,
     pub in_check: bool,

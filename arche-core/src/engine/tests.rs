@@ -11,10 +11,11 @@ mod search {
     use crate::engine::Board;
     use crate::engine::Engine;
     use crate::engine::{
-        ASPIRATION_MIN_DEPTH, ASPIRATION_WIDTH, Aspiration, Decision, Limits, MAX_PLY,
-        NULL_MOVE_MIN_DEPTH, NULL_MOVE_REDUCTION, Play, RootBounds, SINGULAR_ENTRY_SLACK,
-        SINGULAR_MARGIN, SINGULAR_MIN_DEPTH, Score, ScoreBound, SearchConfig, SearchOutcome,
-        SearchParameters, SearchResult, TaintPolicy, Value, null_move_reduction,
+        ASPIRATION_MIN_DEPTH, ASPIRATION_WIDTH, Aspiration, Decision,
+        ITERATIVE_REDUCTION_MIN_DEPTH, Limits, MAX_PLY, NULL_MOVE_MIN_DEPTH, NULL_MOVE_REDUCTION,
+        Play, RootBounds, SINGULAR_ENTRY_SLACK, SINGULAR_MARGIN, SINGULAR_MIN_DEPTH, Score,
+        ScoreBound, SearchConfig, SearchOutcome, SearchParameters, SearchResult, TaintPolicy,
+        Value, null_move_reduction,
     };
     use crate::late_move::{
         DEEP_REDUCTION, DEEP_REDUCTION_MIN_DEPTH, LATE_MOVE_MIN_DEPTH, LATE_MOVE_REDUCTION,
@@ -368,6 +369,56 @@ mod search {
             Some(planted),
             "the excluded search stored over the entry"
         );
+    }
+
+    /// The depth a node's own entry is stored at after a search of it at
+    /// `depth` against `beta`, with `planted` in the table first. Castling
+    /// is open to both sides.
+    fn stored_depth(config: SearchConfig, depth: u8, beta: Score, planted: Option<&str>) -> u8 {
+        let fen = "r3k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R w KQkq - 0 1";
+        let mut e = AlphaBeta::with_config(Board::from_fen(fen).unwrap(), 1 << 20, config);
+        if let Some(name) = planted {
+            let play = play_named(&e.board, name);
+            assert!(e.transpositions.record_cutoff(
+                &e.board,
+                play,
+                Value::clean(0),
+                1,
+                crate::transposition::NO_EVAL
+            ));
+        }
+        assert!(
+            e.alpha_beta(beta - 1, beta, depth, false, RootBounds::Beta, None)
+                .is_ok(),
+            "an unlimited search aborted"
+        );
+        let (_, found) =
+            e.transpositions
+                .probe(&e.board, Score::MIN + 1, Score::MAX - 1, 0, false, false);
+        found.depth().expect("the node stored its answer")
+    }
+
+    /// The reduction is asked of a node the table has no move for, from its
+    /// floor up, and both the floor and the ceiling such a node stores are
+    /// at the depth it was searched to. A castle in the table is a move,
+    /// though it is not searched ahead of the generator.
+    #[test]
+    fn a_node_with_no_table_move_is_searched_a_ply_shallower() {
+        const FLOOR: u8 = ITERATIVE_REDUCTION_MIN_DEPTH;
+        let on = SearchConfig::default();
+        let off = SearchConfig::without("internal_iterative_reductions")
+            .expect("a switch")
+            .config();
+        // a beta every move answers above, then one that none reaches
+        for beta in [-900, 900] {
+            let stored = |config, depth, planted| stored_depth(config, depth, beta, planted);
+            assert_eq!(stored(on, FLOOR, None), FLOOR - 1);
+            assert_eq!(stored(on, FLOOR + 1, None), FLOOR);
+            assert_eq!(stored(on, FLOOR - 1, None), FLOOR - 1, "under it");
+            assert_eq!(stored(on, FLOOR, Some("e2e4")), FLOOR, "a table move");
+            assert_eq!(stored(on, FLOOR, Some("e1g1")), FLOOR, "a castle");
+            assert_eq!(stored(off, FLOOR, None), FLOOR, "switched off");
+        }
     }
 
     #[test]
@@ -3106,7 +3157,7 @@ mod search {
         // the old cap was twenty plies from the root. Which search depth
         // clears it with room moves with every pruning change
         let mut e = engine(Board::from_fen(SHARP_MIDDLEGAME).unwrap());
-        let result = completed(e.search(10));
+        let result = completed(e.search(11));
         assert!(
             result.selective_depth > 20,
             "quiescence stopped at {} plies",

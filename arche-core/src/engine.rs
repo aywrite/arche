@@ -108,6 +108,11 @@ const SINGULAR_ENTRY_SLACK: u8 = 3;
 // that the table move is not singular. An opening value; not swept.
 const SINGULAR_MARGIN: Score = 2;
 
+// The shallowest node searched a ply shallower for want of a table move.
+// The conventional floor. Over 300 game positions searched to depth twelve
+// a floor of six saved a fifth of the nodes this one does.
+const ITERATIVE_REDUCTION_MIN_DEPTH: u8 = 4;
+
 /// How many plies shallower than the node a pass at `depth` is searched.
 /// `eval_beta` is how far the static evaluation stands above beta at the
 /// node, which the pass gate has already found to be at least zero.
@@ -286,7 +291,8 @@ impl FailSoft {
 /// as its moves come back. The late move rules, the census, the effort
 /// instrument and the ledger all read it.
 pub(crate) struct Node {
-    /// The node's depth, the check extension included.
+    /// The node's depth, the check extension and the internal iterative
+    /// reduction included.
     pub(crate) depth: u8,
     pub(crate) in_check: bool,
     /// The ply the quiet memories are read at, or none.
@@ -628,6 +634,9 @@ search_config! {
     /// other move, shown by a half depth search with that move excluded,
     /// searches the table move a ply deeper.
     singular_extensions: true,
+    /// Whether a node at depth four and up that the table has no move for is
+    /// searched a ply shallower: internal iterative reduction.
+    internal_iterative_reductions: true,
     /// Whether the search tells the move ordering what it played, so a
     /// quiet's history adds the continuation table's entry under the move
     /// that reached the node. Off, the table is never written or read and
@@ -3078,6 +3087,20 @@ impl AlphaBeta {
             &mut eval,
         )? {
             return Ok(value);
+        }
+        // internal iterative reduction: with no table move the order is a
+        // guess, so the node is searched a ply shallower, and the move it
+        // stores is there for the next visit to open with. After the
+        // shortcuts, which read the depth asked for. Everything below reads
+        // the reduced depth, the stores included, so an entry claims no more
+        // than was searched. The root has its own loop and is never reduced.
+        // Asked of `pv_play` and not of `table_move`, which is none for a
+        // castle: the order still opens with it
+        if self.config.internal_iterative_reductions
+            && pv_play.is_none()
+            && depth >= ITERATIVE_REDUCTION_MIN_DEPTH
+        {
+            depth -= 1;
         }
         // what the node's stores carry into the table
         let static_eval = eval.unwrap_or(NO_EVAL);

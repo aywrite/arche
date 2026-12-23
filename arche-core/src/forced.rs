@@ -126,6 +126,8 @@ impl Kinds {
 /// stored. Two parents that reach one child at one depth share an address,
 /// and a forced run then inverts both; the row's columns describe the
 /// first. The depth is the deciding node's, the check extension included.
+/// The shortcuts decide before the internal iterative reduction, so theirs
+/// is the depth asked for, and a skip's or a scout's is the reduced one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Address {
     pub kind: Kind,
