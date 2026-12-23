@@ -506,9 +506,21 @@ impl MoveOrdering {
                 losing: 0,
             };
         }
-        let keys = &keys[..captures];
+        // a list of `FIXED_CAPTURES` or fewer is held in a small array and
+        // placed by a fixed set of compares, so neither the copy nor the
+        // ranking runs a loop whose end varies with the count. A slot past
+        // the last capture repeats it, and writes it to its own place a
+        // second time
+        let few = (1..=FIXED_CAPTURES).contains(&captures);
+        let mut held = [Play::NOWHERE; FIXED_CAPTURES];
         let sorted = &mut self.sorted;
-        sorted[..captures].copy_from_slice(&moves[..captures]);
+        if few {
+            for (j, slot) in held.iter_mut().enumerate() {
+                *slot = moves[j.min(captures - 1)];
+            }
+        } else {
+            sorted[..captures].copy_from_slice(&moves[..captures]);
+        }
         // the head the front captures are written from: one place in when a
         // quiet table's move goes ahead of them
         let head = match quiet_table {
@@ -537,13 +549,30 @@ impl MoveOrdering {
         // rank under `front` is a front capture, behind the head; the rest
         // are the losing tail at the end of the list
         let gap = len - losing - head - front;
-        for (i, &key) in keys.iter().enumerate() {
-            let rank = keys
-                .iter()
-                .map(|&other| usize::from(other < key))
-                .sum::<usize>();
-            let place = head + rank + usize::from(rank >= front) * gap;
-            moves[place] = sorted[i];
+        if few {
+            let mut padded = [i64::MAX; FIXED_CAPTURES];
+            for (j, slot) in padded.iter_mut().enumerate() {
+                *slot = if j < captures { keys[j] } else { i64::MAX };
+            }
+            for (i, held) in held.iter().enumerate() {
+                let key = padded[i.min(captures - 1)];
+                let rank = padded
+                    .iter()
+                    .map(|&other| usize::from(other < key))
+                    .sum::<usize>();
+                let place = head + rank + usize::from(rank >= front) * gap;
+                moves[place] = *held;
+            }
+        } else {
+            let keys = &keys[..captures];
+            for (i, &key) in keys.iter().enumerate() {
+                let rank = keys
+                    .iter()
+                    .map(|&other| usize::from(other < key))
+                    .sum::<usize>();
+                let place = head + rank + usize::from(rank >= front) * gap;
+                moves[place] = sorted[i];
+            }
         }
         Ordered {
             front: front + head,
@@ -1215,6 +1244,10 @@ impl KillerRanks {
 fn history_index(m: &Play) -> usize {
     usize::from(m.from & 63) << 6 | usize::from(m.to & 63)
 }
+
+/// How many captures `order_split_inner` places by a fixed set of compares
+/// rather than by loops as long as the list.
+const FIXED_CAPTURES: usize = 2;
 
 /// How long a rest `sort_rest` orders by rank. The rank costs a compare
 /// for every pair, which outgrows the insertion sort's shifts on a long run.
