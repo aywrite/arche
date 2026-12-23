@@ -854,6 +854,84 @@ mod search {
         assert_eq!(e.nodes, 2);
     }
 
+    /// The nodes quiescence visits when alpha stands `past` above the
+    /// standing evaluation, on a board with one capture: one when the delta
+    /// test skips it and two when it is searched.
+    fn nodes_with_alpha_past(fen: &str, config: SearchConfig, past: Score) -> u64 {
+        let mut e = AlphaBeta::with_config(Board::from_fen(fen).unwrap(), TABLE_BYTES, config);
+        let alpha = e.eval() + past;
+        assert!(e.quiescence(alpha, alpha + 1).is_ok());
+        e.nodes
+    }
+
+    #[test]
+    fn a_captured_queen_is_given_the_wider_margin() {
+        use crate::engine::{DELTA_MARGIN, QUEEN_DELTA_MARGIN};
+        let on = SearchConfig::default();
+        let off = SearchConfig::without("queen_delta_margin")
+            .unwrap()
+            .config();
+
+        let fen = "7k/8/8/8/R3q3/8/8/6K1 w - - 0 1";
+        let queen = crate::eval::material(Piece::Queen) as Score;
+        assert_eq!(
+            nodes_with_alpha_past(fen, on, queen + QUEEN_DELTA_MARGIN),
+            2
+        );
+        assert_eq!(
+            nodes_with_alpha_past(fen, on, queen + QUEEN_DELTA_MARGIN + 1),
+            1
+        );
+        assert_eq!(nodes_with_alpha_past(fen, off, queen + DELTA_MARGIN), 2);
+        assert_eq!(nodes_with_alpha_past(fen, off, queen + DELTA_MARGIN + 1), 1);
+
+        // a rook keeps the margin every other piece has
+        let fen = "7k/8/8/8/R3r3/8/8/6K1 w - - 0 1";
+        let rook = crate::eval::material(Piece::Rook) as Score;
+        assert_eq!(nodes_with_alpha_past(fen, on, rook + DELTA_MARGIN), 2);
+        assert_eq!(nodes_with_alpha_past(fen, on, rook + DELTA_MARGIN + 1), 1);
+    }
+
+    /// The queen's margin against the whole evaluation: over the suites no
+    /// queen capture the delta test applies to gains more than it allows. At
+    /// `DELTA_MARGIN` a quarter of them do. The largest gains 338 over the
+    /// queen's material against the 340 allowed, so a small change to any
+    /// term can fail this, and the margin is then measured again. A margin
+    /// wider than it need be passes.
+    #[test]
+    #[cfg_attr(
+        feature = "machine-test",
+        ignore = "reads the shipped factor table, which the test rank replaces"
+    )]
+    fn no_queen_capture_on_the_suites_gains_more_than_its_margin() {
+        use crate::engine::{DELTA_MARGIN, QUEEN_DELTA_MARGIN};
+        let queen = crate::eval::material(Piece::Queen) as Score;
+        let (mut captures, mut past_the_flat_margin) = (0, 0);
+        for fen in crate::eval::suite_fens() {
+            let mut board = Board::from_fen(&fen).unwrap();
+            // a side in check has no standing evaluation
+            if board.in_check() {
+                continue;
+            }
+            let standing = crate::eval::eval(&board);
+            for m in board.generate_moves().iter() {
+                if m.capture != Some(Piece::Queen) || m.promote.is_some() || !board.make_move(m) {
+                    continue;
+                }
+                let gain = -crate::eval::eval(&board) - standing;
+                board.undo_move();
+                captures += 1;
+                past_the_flat_margin += usize::from(gain > queen + DELTA_MARGIN);
+                assert!(
+                    gain <= queen + QUEEN_DELTA_MARGIN,
+                    "{m} gains {gain} on {fen}"
+                );
+            }
+        }
+        assert!(captures > 100, "only {captures} queen captures");
+        assert!(past_the_flat_margin > 0, "the wider margin has no work");
+    }
+
     #[test]
     fn an_evasion_is_searched_whatever_the_margin_says() {
         // taking the checking queen is the one evasion, at an alpha no

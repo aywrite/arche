@@ -79,6 +79,13 @@ const NULL_MOVE_EVAL_CAP: u8 = 3;
 // captured piece counted as fully won, and still be searched in
 // quiescence. The conventional figure for conventional piece values.
 const DELTA_MARGIN: Score = 200;
+// The same when the captured piece is a queen. The pair term prices a queen
+// above her material: taking one off each of the suites' positions moves
+// that term by 140 on average, so her margin is wider by that much. The
+// term gives a knight, a bishop or a rook about 60, which `DELTA_MARGIN`
+// has room for in all but a few captures. A refit of the pair term should
+// measure the figure again.
+const QUEEN_DELTA_MARGIN: Score = DELTA_MARGIN + 140;
 // How far either side of the previous iteration's score the root opens.
 // Thirty came from a bench node sweep at depth nine (5902681 has the
 // table) and was not played against another width until fifteen beat it
@@ -148,8 +155,13 @@ fn tried_before<'a>(
 /// Quiescence's delta test: a capture short of alpha with its piece counted
 /// as fully won is expected to be worth less than alpha. Which captures it
 /// applies to is the caller's, and the move loop says why.
-fn short_of_alpha(standing: Score, captured: Piece, alpha: Score) -> bool {
-    standing + eval::material(captured) as Score + DELTA_MARGIN < alpha
+fn short_of_alpha(config: SearchConfig, standing: Score, captured: Piece, alpha: Score) -> bool {
+    let margin = if config.queen_delta_margin && captured == Piece::Queen {
+        QUEEN_DELTA_MARGIN
+    } else {
+        DELTA_MARGIN
+    };
+    standing + eval::material(captured) as Score + margin < alpha
 }
 
 /// Which places in a node's move list the node made and searched, a bit
@@ -583,6 +595,9 @@ search_config! {
     /// Whether quiescence may skip a capture that leaves the standing eval
     /// a margin short of alpha with its piece counted as fully won.
     delta_margin: true,
+    /// Whether that margin is wider for a captured queen, whom the
+    /// evaluation prices above her material. Rides on `delta_margin`.
+    queen_delta_margin: true,
     /// Whether quiescence may skip a capture the swap prices as losing. The
     /// swap sees no pins and nothing beyond its square.
     see_pruning: true,
@@ -888,12 +903,13 @@ mod switches {
         };
         let one = |name| SearchConfig::without(name).expect(name);
         let default = nodes(SearchConfig::default());
-        let outers: Vec<(&str, Vec<u64>)> = ["null_move", "late_move_reductions"]
+        let outers: Vec<(&str, Vec<u64>)> = ["null_move", "delta_margin", "late_move_reductions"]
             .into_iter()
             .map(|outer| (outer, nodes(one(outer).config())))
             .collect();
         for (outer, inner) in [
             ("null_move", "adaptive_null_move"),
+            ("delta_margin", "queen_delta_margin"),
             ("late_move_reductions", "deep_reductions"),
             ("late_move_reductions", "late_move_pruning"),
             ("late_move_reductions", "losing_capture_reductions"),
@@ -2138,7 +2154,7 @@ impl AlphaBeta {
                     let m = moves[j];
                     let keep = match m.capture {
                         Some(captured) if m.promote.is_none() => {
-                            !short_of_alpha(standing, captured, answer.alpha)
+                            !short_of_alpha(self.config, standing, captured, answer.alpha)
                         }
                         _ => true,
                     };
@@ -2169,7 +2185,8 @@ impl AlphaBeta {
             // skipped like any other losing capture
             if let (Some(standing), Some(captured)) = (standing, m.capture) {
                 if !is_mate(answer.alpha) && m.promote.is_none() {
-                    if self.config.delta_margin && short_of_alpha(standing, captured, answer.alpha)
+                    if self.config.delta_margin
+                        && short_of_alpha(self.config, standing, captured, answer.alpha)
                     {
                         continue;
                     }
