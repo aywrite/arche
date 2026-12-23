@@ -331,7 +331,10 @@ of these again without saying what is different this time.
   which moves the matching margin only from 200 to 215, read -13 ±21 over 500
   games at 10+0.1 (sprt [-10, 0], LLR -0.73) and was stopped after one batch by
   its registered futility rule, so the rule stays. The lesson is one guess
-  per run, unless two parts cannot be measured apart.
+  per run, unless two parts cannot be measured apart. The margin for a
+  captured queen has since been widened to 340 on a switch of its own,
+  `queen_delta_margin`, which read +3 ±8 over 3,000 games at 10+0.1 (sprt
+  [-10, 0] passed). That says it costs nothing, not that it gains.
 - Exempting quiet moves that give check from the late move reduction. Lost
   -18 ±18 over 860 games at 10+0.1 (sprt [0, 10] stopped at the time cap with
   the likelihood ratio at -2.72, a fraction from accepting H0, PR #185). The
