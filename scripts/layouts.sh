@@ -60,6 +60,10 @@ if [ -e "$dir" ] && [ -n "$(ls -A "$dir")" ] && [ ! -f "${dir}/mode" ]; then
 fi
 rm -rf "$dir"
 mkdir -p "$dir"
+# for speed.py, which names the kind in the trailer and refuses to pair a
+# shuffled side with a padded one. Written before the build, so a run cut
+# short leaves a directory the next one knows for its own
+echo "$mode" > "${dir}/mode"
 
 build=(cargo rustc --release --quiet --bin arche -- -C save-temps --print link-args)
 # cargo prints the link command only when it links, and a crate it holds
@@ -109,6 +113,3 @@ for i in $(seq 1 "$count"); do
     bash -c "$(printf '%s' "$link" | sed -E "s#\"-o\" \"[^\"]*\"#\"-o\" \"${out}\" ${extra}#")"
     rm "${out}.ld"
 done
-# for speed.py, which names the kind in the trailer and refuses to pair a
-# shuffled side with a padded one
-echo "$mode" > "${dir}/mode"
