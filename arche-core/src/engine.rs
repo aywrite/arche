@@ -18,9 +18,7 @@ use crate::residual::{Sample, Shortcut};
 use crate::transposition::{
     DEFAULT_TABLE_BYTES, Floor, Found, NO_EVAL, Probe, SignatureCounters, TranspositionTable,
 };
-use crate::value::{
-    MateDistanceWindow, Taint, Value, below_the_mate_window, is_mate, mate_distance_window,
-};
+use crate::value::{MateDistanceWindow, Taint, Value, is_mate, mate_distance_window};
 use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
@@ -2347,9 +2345,15 @@ impl AlphaBeta {
                     ))
             {
                 // a mate found through a pass is not a mate, since the pass
-                // is not a legal move, so the score is held under the window
-                // a caller reads mates in
-                let score = below_the_mate_window(value.score);
+                // is not a legal move. What it established is that the node
+                // stands at or above beta, so beta is the answer: the
+                // parent stores it and the root can report it, and beta is
+                // no mate score here, by the gate above
+                let score = if is_mate(value.score) {
+                    beta
+                } else {
+                    value.score
+                };
                 if self.sampler.is_some() {
                     self.sample(Shortcut::NullMove, depth, score, alpha, beta, eval);
                 }
