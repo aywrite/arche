@@ -31,3 +31,7 @@ f42bfa7 9939754 10026152
 9afde98 9939754 10026152
 fceaf76 9939754 10026152
 c2c8414 9939754 10026152
+
+# 2026-12-23, the pawn attack shifts of PR #442, written before internal
+# iterative reduction (7739670) and rebased onto it
+006239b 11241651 7739670
