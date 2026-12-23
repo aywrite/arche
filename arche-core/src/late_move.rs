@@ -23,9 +23,10 @@
 //! lists. From `DEEP_REDUCTION_MIN_DEPTH` a move is dropped when the static
 //! evaluation stands a margin under beta (under alpha at an open window),
 //! the margin growing with depth, unless the side to move has only pawns
-//! beside its king. The scout of a move the skip keeps gets an extra ply
-//! when the move's index reaches a floor rising with depth. The ply is added
-//! to the amount rather than naming a depth, so the table's depth scaling
+//! beside its king or the node is deeper than `SKIP_MAX_DEPTH`. The scout of
+//! a move the skip keeps gets an extra ply when the move's index reaches a
+//! floor rising with depth. The ply is added to the amount rather than
+//! naming a depth, so the table's depth scaling
 //! carries it. `amount` reads the plies off a table by depth and index.
 //!
 //! `features` derives the reduction ledger's columns once, for the ledger
@@ -139,6 +140,12 @@ const fn reduction_table() -> [[u8; 64]; 64] {
 // [-10, 0] that passed.
 pub(crate) const SKIP_MARGIN_BASE: i64 = 201;
 pub(crate) const SKIP_MARGIN_SLOPE: i64 = 14;
+// The deepest node the skip decides. No harmful skip was found at depths
+// eight to eleven, and the few found from twelve up stood both near the
+// margin and far past it, so what they support is a depth to stop at and not
+// a steeper slope. They are few: see the commit that set this.
+pub(crate) const SKIP_MAX_DEPTH: u8 = 11;
+const _: () = assert!(SKIP_MAX_DEPTH >= DEEP_REDUCTION_MIN_DEPTH);
 // The index the deep reduction's rule wants a move to have reached, and
 // how much further along the order per ply of depth over the floor the
 // deeper scout starts at. Chosen offline on the training half of a ledger
@@ -574,6 +581,7 @@ pub(crate) fn decide_admitted(
     }
     let eval = i64::from(eval_memo(search.board, &mut rules.eval));
     if search.config.late_move_pruning
+        && (node.depth <= SKIP_MAX_DEPTH || !search.config.late_move_pruning_ceiling)
         && under_skip_margin(
             node.depth,
             eval - i64::from(skip_bound(search.config, node)),
@@ -707,8 +715,8 @@ mod tests {
         DEEP_INDEX_FLOOR, DEEP_INDEX_SLOPE, DEEP_REDUCTION, DEEP_REDUCTION_BONUS,
         DEEP_REDUCTION_MIN_DEPTH, Features, LATE_MOVE_COUNT, LATE_MOVE_MIN_DEPTH,
         LATE_MOVE_REDUCTION, LATE_MOVE_THRESHOLD, QUIET_FUTILITY_MARGIN, REDUCTION, Rules,
-        SHALLOW_MAX_DEPTH, SKIP_MARGIN_BASE, SKIP_MARGIN_SLOPE, Search, Verdict, admission, amount,
-        decide, features, survives_shallow,
+        SHALLOW_MAX_DEPTH, SKIP_MARGIN_BASE, SKIP_MARGIN_SLOPE, SKIP_MAX_DEPTH, Search, Verdict,
+        admission, amount, decide, features, survives_shallow,
     };
     use crate::board::{Board, MoveList, fens, play_named};
     use crate::census::Table;
@@ -768,6 +776,14 @@ mod tests {
     fn pruning_under_alpha() -> SearchConfig {
         SearchConfig {
             late_move_pruning_alpha: true,
+            ..pruning()
+        }
+    }
+
+    /// `pruning` with the skip refused above its deepest node.
+    fn pruning_to_a_ceiling() -> SearchConfig {
+        SearchConfig {
+            late_move_pruning_ceiling: true,
             ..pruning()
         }
     }
@@ -1538,6 +1554,28 @@ mod tests {
                     off.verdict(&quiet, SEARCHED, depth, alpha, beta)
                 );
             }
+        }
+    }
+
+    /// The skip decides at its deepest node and not a ply over it, where the
+    /// move goes to the reduction. With the switch off there is no such
+    /// depth.
+    #[test]
+    fn the_pruning_stops_over_its_ceiling() {
+        let mut on = Stand::new(fens::A_CAPTURE_AND_QUIETS, pruning_to_a_ceiling());
+        let mut off = Stand::new(fens::A_CAPTURE_AND_QUIETS, pruning());
+        let quiet = play_named(&on.board, "a4a5");
+        let (alpha, beta): (Score, Score) = (20_000, 20_001);
+        assert_eq!(
+            on.verdict(&quiet, 30, SKIP_MAX_DEPTH, alpha, beta),
+            Verdict::Skip
+        );
+        for depth in [SKIP_MAX_DEPTH + 1, SKIP_MAX_DEPTH + 9] {
+            assert_eq!(
+                on.verdict(&quiet, 30, depth, alpha, beta),
+                Verdict::Scout(amount(&pruning(), depth, 30, DEEP_REDUCTION_BONUS))
+            );
+            assert_eq!(off.verdict(&quiet, 30, depth, alpha, beta), Verdict::Skip);
         }
     }
 

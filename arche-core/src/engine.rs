@@ -603,6 +603,9 @@ search_config! {
     /// Whether that skip's margin is held under alpha rather than beta at an
     /// open window node. Rides on `late_move_pruning`.
     late_move_pruning_alpha: true,
+    /// Whether that skip is refused at a node deeper than `SKIP_MAX_DEPTH`.
+    /// Rides on `late_move_pruning`.
+    late_move_pruning_ceiling: true,
     /// Whether a late capture the swap prices as losing is scouted
     /// shallower as a late quiet is, by the table's amount alone. Rides on
     /// `late_move_reductions`.
@@ -907,6 +910,7 @@ mod switches {
             ("late_move_reductions", "late_move_pruning", true),
             ("late_move_pruning", "late_move_pruning_material", true),
             ("late_move_pruning", "late_move_pruning_alpha", false),
+            ("late_move_pruning", "late_move_pruning_ceiling", false),
             ("late_move_reductions", "losing_capture_reductions", true),
             ("late_move_reductions", "reduction_table", true),
         ] {

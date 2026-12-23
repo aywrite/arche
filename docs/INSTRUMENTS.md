@@ -230,7 +230,7 @@ is the bound the scout was asked about, `scout` is `low`, `high` or `skipped`,
 and `cost` is the nodes the scout spent. A fail high prints `-` in the
 `reference` and `label` columns.
 
-`skipped` is the pruning rules'. A move at depth four and up whose node's
+`skipped` is the pruning rules'. A move at depths four to eleven whose node's
 evaluation stands the skip's margin under beta (alpha at an open window),
 where the side to move has a piece beside its pawns, and a quiet at depth one to
 three that either shallow rule drops, are never scouted, so a sampled skip is
@@ -303,8 +303,9 @@ one word; the same switch twice and a third switch are refused too. Where one
 switch of a pair is only ever asked under the other (`adaptive_null_move` under
 `null_move`; `deep_reductions`, `late_move_pruning`,
 `losing_capture_reductions` and `reduction_table` under
-`late_move_reductions`; `late_move_pruning_material` and
-`late_move_pruning_alpha` under `late_move_pruning`), the pair searches as many nodes as the outer
+`late_move_reductions`; `late_move_pruning_material`,
+`late_move_pruning_alpha` and `late_move_pruning_ceiling` under
+`late_move_pruning`), the pair searches as many nodes as the outer
 single, position by position, which a test holds.
 
 **`off` absent means both sides are the default**, which the header says as

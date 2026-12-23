@@ -88,7 +88,8 @@ pieces.
   move's index passes a floor that rises with the node's depth. From depth
   four a move is not searched at all when the static evaluation stands a
   margin under beta (alpha at an open window) that grows with depth, unless
-  the side to move has only pawns beside its king. At depths one to three, below that floor, two
+  the side to move has only pawns beside its king or the node is deeper than
+  eleven. At depths one to three, below that floor, two
   rules drop a quiet move after the node's first: quiet futility, where the
   static evaluation plus a pawn a ply cannot reach alpha, and a count, once
   the node has searched four moves a ply.
