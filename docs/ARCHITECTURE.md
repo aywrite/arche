@@ -261,9 +261,7 @@ pieces.
 
 Most of `scripts/` is measurement plumbing, described in DEVELOPMENT.md
 where each measurement is, or in the script's own header where it is not.
-`fit_attention.py` fits a logistic attention model to a `reductions` ledger,
-the model the late move pruning read before it moved to a margin. The four
-below are the offline half of the evaluation tuner, described in
+The four below are the offline half of the evaluation tuner, described in
 [INSTRUMENTS.md](INSTRUMENTS.md), and each carries its reasoning in its
 docstring:
 
