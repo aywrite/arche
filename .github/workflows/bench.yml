@@ -83,8 +83,12 @@ jobs:
         run: |
           # the checkout is a merge of the pull request into its base: the
           # first parent is the base and the second is the pull request's head
+          # each is assigned on its own, so one that fails stops the step
+          base=$(git rev-parse HEAD^1)
+          head=$(git rev-parse HEAD^2)
+          shas=$(git rev-list --reverse "${base}..${head}")
           failed=0
-          for sha in $(git rev-list --reverse "$(git rev-parse HEAD^1)..$(git rev-parse HEAD^2)"); do
+          for sha in $shas; do
             git log -1 --format=%B "$sha" > commit-msg.txt
             echo "::group::$(git log -1 --format='%h %s' "$sha")"
             if ! pre-commit run --hook-stage commit-msg --commit-msg-filename commit-msg.txt; then

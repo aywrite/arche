@@ -144,3 +144,17 @@ def test_the_working_tree_is_never_touched(repo):
     assert git("symbolic-ref", "--short", "HEAD") == branch
     assert (repo / "bench.txt").read_text() == "half written\n"
     assert "checkout" not in git("reflog")
+
+
+def test_a_base_that_is_no_commit_fails_rather_than_checking_nothing(repo):
+    repo, _git, commit, shims = repo
+    head = commit(100, "fix(search): One\n\nBench: 100")
+    result = verify(repo, shims, "nonsense", head)
+    assert result.returncode != 0
+    assert "nonsense" in result.stderr
+
+
+def test_a_range_of_no_commits_passes(repo):
+    repo, _git, commit, shims = repo
+    head = commit(100, "fix(search): One\n\nBench: 100")
+    assert verify(repo, shims, head, head).returncode == 0
