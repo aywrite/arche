@@ -195,6 +195,18 @@ impl Terms {
 /// row that does not reconstruct. It shares the table and the feature index
 /// with them; the index is pinned by hand beside it.
 fn machine_of(board: &Board) -> i32 {
+    let difference = pairs_of(board, |_, _| true);
+    let scale = 2 * factors::Q * factors::Q;
+    // toward zero, the way rust's `/` rounds, written out so this does not
+    // lean on the engine's divide
+    let quotient = difference.abs() / scale;
+    (if difference < 0 { -quotient } else { quotient }) as i32
+}
+
+/// Twice the products of every pair of pieces `keep` takes, white's
+/// perspective less black's, before the term's divide. `keep` is asked once a
+/// pair, with the two pieces in the order of their squares.
+pub(crate) fn pairs_of(board: &Board, keep: impl Fn(Piece, Piece) -> bool) -> i64 {
     if factors::RANK == 0 {
         return 0;
     }
@@ -209,6 +221,9 @@ fn machine_of(board: &Board) -> i32 {
         for (at, &(index, piece, color)) in pieces.iter().enumerate() {
             let own = factors::row(factors::feature(perspective, index, piece, color));
             for &(other_index, other_piece, other_color) in &pieces[at + 1..] {
+                if !keep(piece, other_piece) {
+                    continue;
+                }
                 let other = factors::row(factors::feature(
                     perspective,
                     other_index,
@@ -225,12 +240,7 @@ fn machine_of(board: &Board) -> i32 {
         }
         total
     };
-    let difference = doubled(Color::White) - doubled(Color::Black);
-    let scale = 2 * factors::Q * factors::Q;
-    // toward zero, the way rust's `/` rounds, written out so this does not
-    // lean on the engine's divide
-    let quotient = difference.abs() / scale;
-    (if difference < 0 { -quotient } else { quotient }) as i32
+    doubled(Color::White) - doubled(Color::Black)
 }
 
 /// Uncapped: the cap belongs where the evaluation puts it, and a promotion

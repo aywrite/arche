@@ -3,8 +3,9 @@
 These measurements ask what the engine gave up rather than how large a tree it
 walked. `residuals`, `cutoffs`, `reductions`, `effort` and `forced` are
 arguments of their own and measure the search, as does the bench's `audit`
-word. `terms` measures the evaluation, and the last section is the offline
-harness under `scripts/` that fits and scores the weights `terms` states.
+word. `terms` and the file mirror readings measure the evaluation, and the last
+section is the offline harness under `scripts/` that fits and scores the
+weights `terms` states.
 
 [DEVELOPMENT.md](DEVELOPMENT.md) has the bench itself and everything else a
 change needs before it is committed. Nothing in this file is needed for that.
@@ -584,6 +585,41 @@ the pass is the fallback, and the header is what makes that a decision.
 
 The argument arms no reservoir and runs no measured search, so it cannot move a
 node count.
+
+## The evaluation against its file mirror
+
+With no castling right left, a position and its left to right mirror are the
+same chess. The fitted tables do not know that, and this reads by how much:
+
+```
+cargo test --release -p arche-core -- --nocapture the_file_mirror_readings
+```
+
+It takes the positions of the core, bench, tactical and strategic suites with
+no castling right, and prints a line for each reading of a position beside the
+same reading of its mirror, white relative and in centipawns:
+
+```
+reading              corr  share opposite  apart   mean   most
+pair term           0.334  0.334      681   1693   62.9  278.0
+```
+
+`corr` is the correlation of the two over the positions. `share` is how much of
+the reading's variance is antisymmetric, half its difference from its mirror
+rather than half their sum. `opposite` counts the positions where the two have
+opposite signs and `apart` those where they differ at all. `mean` and `most`
+are of the absolute difference.
+
+The evaluation is read whole and without the pair term. The term is then split
+by the pairs it sums, which are pawns with pawns, a king with a pawn, and the
+rest. The last line leaves out every pair with a king in it. The families are
+summed pair by pair and not truncated, where the term and the evaluation are
+the engine's own integers.
+
+The readings are pinned in `arche-core/src/eval/mirror.rs`, so a change to a
+table updates them in its own commit. They say how far a table is from
+symmetric and not whether that costs games. Kings castle short more often than
+long, so some of the asymmetry can be information.
 
 ## The loss of a weight vector
 

@@ -15,6 +15,8 @@
 mod cache;
 pub(crate) mod factors;
 mod king_attack;
+#[cfg(test)]
+mod mirror;
 mod mobility;
 mod passer_squares;
 mod pawn_structure;
