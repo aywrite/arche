@@ -468,11 +468,9 @@ pub(crate) fn king_attacks(from: u8) -> u64 {
 /// every leaf. The file masks stop the shift carrying a bit around into the
 /// next rank.
 pub(crate) const fn pawn_attacks(pawns: u64, color: Color) -> u64 {
-    const A_FILE: u64 = 0x0101_0101_0101_0101;
-    const H_FILE: u64 = 0x8080_8080_8080_8080;
     match color {
-        Color::White => ((pawns & !A_FILE) << 7) | ((pawns & !H_FILE) << 9),
-        Color::Black => ((pawns & !H_FILE) >> 7) | ((pawns & !A_FILE) >> 9),
+        Color::White => ((pawns & !FILE_A) << 7) | ((pawns & !FILE_H) << 9),
+        Color::Black => ((pawns & !FILE_H) >> 7) | ((pawns & !FILE_A) >> 9),
     }
 }
 
@@ -1023,14 +1021,16 @@ impl Position {
         let empty = !all_pieces;
         // `seventh` is the rank a pawn promotes from, `takers` the pawns
         // with a capture, `singles` and `doubles` the pawns whose single or
-        // double push is open (and, in check, blocks)
+        // double push is open (and, in check, blocks). The takers are read
+        // backwards: the squares the other colour's pawns would attack from
+        // the pieces to be taken
         let (seventh, takers, singles, doubles, en_passant_from) = match self.active_color {
             Color::White => {
                 let one = (pawns << 8) & empty;
                 let two = ((one & RANK_3) << 8) & empty & evasion_filter;
                 (
                     RANK_7,
-                    (((taken & !FILE_H) >> 7) | ((taken & !FILE_A) >> 9)) & pawns,
+                    pawn_attacks(taken, Color::Black) & pawns,
                     (one & evasion_filter) >> 8,
                     two >> 16,
                     self.en_passant
@@ -1042,7 +1042,7 @@ impl Position {
                 let two = ((one & RANK_6) >> 8) & empty & evasion_filter;
                 (
                     RANK_2,
-                    (((taken & !FILE_A) << 7) | ((taken & !FILE_H) << 9)) & pawns,
+                    pawn_attacks(taken, Color::White) & pawns,
                     (one & evasion_filter) << 8,
                     two << 16,
                     self.en_passant
