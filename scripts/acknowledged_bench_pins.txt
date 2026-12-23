@@ -35,3 +35,8 @@ c2c8414 9939754 10026152
 # 2026-12-23, the pawn attack shifts of PR #442, written before internal
 # iterative reduction (7739670) and rebased onto it
 006239b 11241651 7739670
+
+# 2026-12-23, the null move answer of PR #435, written before internal
+# iterative reduction (7739670) and rebased onto it. Its tree moved the
+# count to 7739763 and left the pin behind
+bae93e6 11241651 7739670
