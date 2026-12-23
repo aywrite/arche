@@ -274,14 +274,16 @@ impl<T: Engine, W: Write> UCI<T, W> {
                 }
             }
             "bench" => self.bench(line),
-            "perft" => {
-                let depth = perft_depth(&Params::of(line));
-                let nodes = self.engine.perft(depth);
-                self.say(format_args!(
-                    "info string perft depth {} nodes {}",
-                    depth, nodes
-                ));
-            }
+            "perft" => match perft_depth(&Params::of(line)) {
+                Ok(depth) => {
+                    let nodes = self.engine.perft(depth);
+                    self.say(format_args!(
+                        "info string perft depth {} nodes {}",
+                        depth, nodes
+                    ));
+                }
+                Err(what) => self.say(format_args!("info string unrecognised {}", what)),
+            },
             _ => self.say(format_args!("info string unrecognised command: {}", line)),
         }
         true
@@ -787,13 +789,15 @@ fn word_at<'a>(text: &'a str, word: &str) -> Option<(&'a str, &'a str)> {
 
 /// The depth asked of a perft command. A bare `perft` counts to depth one. A
 /// depth too big for a byte is clamped rather than refused: perft is asked
-/// for by hand, and the answer to too deep is to wait or interrupt.
-fn perft_depth(params: &Params) -> u8 {
-    params
-        .count("perft")
-        .read()
-        .map(|depth| depth.try_into().unwrap_or(u8::MAX))
-        .unwrap_or(1)
+/// for by hand, and the answer to too deep is to wait or interrupt. A word
+/// that is no number is refused, as the other commands refuse one.
+fn perft_depth(params: &Params) -> Result<u8, String> {
+    match params.count("perft") {
+        Param::Bare => Ok(1),
+        asked => Ok(asked
+            .or_refuse("perft")?
+            .map_or(1, |depth| depth.try_into().unwrap_or(u8::MAX))),
+    }
 }
 
 /// What the deepening has reported, for the line said after it.
@@ -2011,13 +2015,20 @@ go depth 3
 
     #[test]
     fn a_perft_command_reads_its_depth() {
-        assert_eq!(perft_depth(&Params::of("perft 3")), 3);
+        assert_eq!(perft_depth(&Params::of("perft 3")), Ok(3));
         assert_eq!(
             perft_depth(&Params::of("perft")),
-            1,
+            Ok(1),
             "a bare perft counts to depth one"
         );
-        assert_eq!(perft_depth(&Params::of("perft 999")), u8::MAX);
+        assert_eq!(perft_depth(&Params::of("perft 999")), Ok(u8::MAX));
+    }
+
+    #[test]
+    fn a_perft_depth_that_is_no_number_is_refused() {
+        let mut uci = uci();
+        uci.run(Cursor::new("position startpos\nperft abc\n"));
+        assert_eq!(said(&uci), "info string unrecognised perft: abc\n");
     }
 
     #[test]
