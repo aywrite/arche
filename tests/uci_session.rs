@@ -425,14 +425,11 @@ fn line_opens_with(info: &str) -> &str {
     ignore = "pins a search made with the shipped factor table, which the test rank replaces"
 )]
 fn an_iteration_no_root_move_reached_answers_with_the_depth_before_it() {
-    // the sharp middlegame is worth 59 at depth four, answered with d3e2,
-    // and depth five fails low three times as the window widens: the
-    // ceilings name d3f1 at 9,167 nodes and d3c4 at 10,365, then d3e2 at
-    // 14,992, and the widest search finishes at 17,789. The budget lands
-    // inside the third search, which has reached nothing above alpha by
-    // then, so depth four's move still answers and the last ceiling said
-    // names another. WAC.021 was this fixture until the window narrowed to
-    // fifteen, under which its ceilings name the move that answers
+    // depth five of the sharp middlegame fails low three times as the window
+    // widens, and the first two ceilings name moves other than depth four's.
+    // The budget lands inside the third search, which has reached nothing
+    // above alpha by then, so depth four's move still answers and the last
+    // ceiling said names another
     let mut s = Session::start(&[]);
     s.say(&format!("position fen {}", SHARP_MIDDLEGAME));
     s.say("go nodes 12000");
@@ -546,12 +543,10 @@ fn a_root_move_that_reaches_beta_is_reported_as_a_floor_and_then_answered_with()
 fn a_floor_answers_until_the_wider_search_replaces_it() {
     // what the engine plays when the wider search never finishes. WAC.021 is
     // answered with d2c3 at depth eight. At depth nine d2h6 reaches beta and
-    // is reported as a floor at 110,244 nodes, and the search finishes at
-    // 151,220. A budget
-    // after d2h6's last floor and inside that is interrupted before anything
-    // beats alpha, so the floor is what is left to answer with; with the
-    // floor not held it answers d2c3, the move the search has just shown
-    // worse
+    // is reported as a floor, and the budget runs out inside the wider search
+    // that follows, before anything beats alpha. The floor is then what is
+    // left to answer with; with it not held the answer is d2c3, the move the
+    // search has just shown worse
     let mut s = Session::start(&[]);
     s.say(&format!("position fen {}", WAC_021));
     s.say("go nodes 120000");

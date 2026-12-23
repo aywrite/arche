@@ -748,9 +748,9 @@ mod tests {
     /// line or its refusal.
     type SamplingReader = (&'static str, fn(&str) -> Result<(u8, u32, usize), String>);
 
-    /// The four share `sampling`, so what it reads is tested through this
+    /// The five share `sampling`, so what it reads is tested through this
     /// table and each reader's own settings beside it.
-    fn sampling_readers() -> [SamplingReader; 4] {
+    fn sampling_readers() -> [SamplingReader; 5] {
         [
             ("residuals", |line| {
                 residual_settings(&Params::of(line)).map(|s| (s.depth, s.every, s.cap))
@@ -764,6 +764,9 @@ mod tests {
             ("effort", |line| {
                 effort_settings(&Params::of(line)).map(|s| (s.depth, s.every, s.cap))
             }),
+            ("forced", |line| {
+                forced_settings(&Params::of(line)).map(|s| (s.depth, s.every, s.cap))
+            }),
         ]
     }
 
@@ -772,13 +775,19 @@ mod tests {
     fn every_sampling_instrument_reads_its_depth_rate_and_cap() {
         const CAP: usize = recorder::DEFAULT_CAP;
         for (name, read) in sampling_readers() {
+            // a forced row costs a search of its root, so its rate is its own
+            let every = if name == "forced" {
+                forced::DEFAULT_EVERY
+            } else {
+                1000
+            };
             let settings = |rest: &str| {
                 let line = format!("{name} {rest}");
                 let line = line.trim_end();
                 read(line).expect(line)
             };
-            assert_eq!(settings(""), (bench::DEPTH, 1000, CAP), "{name}");
-            assert_eq!(settings("4"), (4, 1000, CAP), "{name}");
+            assert_eq!(settings(""), (bench::DEPTH, every, CAP), "{name}");
+            assert_eq!(settings("4"), (4, every, CAP), "{name}");
             assert_eq!(settings("4 every 50"), (4, 50, CAP), "{name}");
             // a keyword where the depth would be means the depth was left out
             assert_eq!(
@@ -786,7 +795,7 @@ mod tests {
                 (bench::DEPTH, 50, 500),
                 "{name}"
             );
-            assert_eq!(settings("cap 500"), (bench::DEPTH, 1000, 500), "{name}");
+            assert_eq!(settings("cap 500"), (bench::DEPTH, every, 500), "{name}");
             // zero records every event, up to the cap
             assert_eq!(settings("2 every 0"), (2, 0, CAP), "{name}");
             assert_eq!(

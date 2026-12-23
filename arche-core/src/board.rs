@@ -27,8 +27,8 @@ pub type MoveList = SmallVec<[Play; MOVE_LIST_INLINE]>;
 /// piece has more than 27 moves (a queen in the centre of an empty board)
 /// and a side has at most 63 pieces besides its king, which `from_fen`
 /// requires, so this bounds any parsed position and the quiet buffer needs no
-/// check on a push. The buffer is uninitialised,
-/// so the width costs stack and nothing else.
+/// check on a push. The buffer is uninitialised, so the width costs stack
+/// and nothing else.
 const MAX_GENERATED: usize = 64 * 27;
 
 /// See `Board::check_info`.

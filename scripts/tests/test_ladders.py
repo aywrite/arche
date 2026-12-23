@@ -114,6 +114,15 @@ def test_no_expression_puts_a_setting_back_in_front_of_the_list():
             assert fallback == "''", f"calibrate.yml reads {key} || {fallback}"
 
 
+def test_a_box_filled_in_is_put_in_front_of_the_list_for_every_setting():
+    # the preset step reads each key off this map, and one left out of it
+    # plays the list's value whatever was typed in the box
+    text = CALIBRATE.read_text(encoding="utf-8")
+    given = re.search(r"declare -A given=\((.*?)\)", text, re.DOTALL)
+    assert given, "calibrate.yml has no map of the settings it was given"
+    assert set(re.findall(r"\[(\w+)\]=", given[1])) == set(FROM_THE_LIST)
+
+
 def test_the_release_plays_the_table_rather_than_settings_of_its_own():
     jobs = yaml.safe_load(RELEASE.read_text(encoding="utf-8"))["jobs"]
     called = [

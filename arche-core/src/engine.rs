@@ -929,10 +929,9 @@ mod switches {
 /// window under one. Exempting every open window from the reduction and
 /// the shallow rules as well was measured and lost (docs/ROADMAP.md); the
 /// shortcuts alone refuse every open window besides. Whether alpha is the
-/// root's is read by no rule. It is
-/// carried because the first move and the proof take the window turned
-/// round, so whether the child's beta is the root's is whether this
-/// node's alpha was.
+/// root's is read by no rule. It is carried because the first move and the
+/// proof take the window turned round, so whether the child's beta is the
+/// root's is whether this node's alpha was.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RootBounds {
     /// Both bounds are the root's: the root before a move raises its
@@ -2235,8 +2234,8 @@ impl AlphaBeta {
     /// `eval_memo` is filled wherever the gates passed and an evaluation
     /// was read, fired or not, so the move loop does not evaluate twice. It
     /// arrives filled where the node's table entry held the evaluation, and
-    /// is then read rather than computed.
-    /// Alpha is read only for the open window and by the sampler.
+    /// is then read rather than computed. Alpha is read only for the open
+    /// window and by the instruments.
     // two arguments past clippy's limit: the root bounds and the evaluation
     // handed back to the loop.
     #[allow(clippy::too_many_arguments)]
@@ -2852,10 +2851,10 @@ impl AlphaBeta {
     /// promotion is reduced, and only where the node admits one. `losing`
     /// is whether the move stands in the order's losing capture band. A
     /// move passed over is never made, so whether it was legal is never
-    /// learned and nothing is taught about it. The ledger's staged half travels to the scout as a parameter,
-    /// so the reduced moves inside it cannot mistake it for their own. The
-    /// first move the node searches is no late move, and the loop asks
-    /// none of this of it.
+    /// learned and nothing is taught about it. The ledger's staged half
+    /// travels to the scout as a parameter, so the reduced moves inside it
+    /// cannot mistake it for their own. The first move the node searches is
+    /// no late move, and the loop asks none of this of it.
     #[inline(always)]
     fn late_move_decision(
         &mut self,
@@ -2893,9 +2892,8 @@ impl AlphaBeta {
 
     /// What answers a node under the root before anything is searched: the
     /// fifty move rule and repetition, or the rail. Every node here sits
-    /// below the root, so a
-    /// repetition is a draw either side can take; at the root the engine
-    /// still has to move.
+    /// below the root, so a repetition is a draw either side can take; at
+    /// the root the engine still has to move.
     ///
     /// `leaf` asks the same rules of a depth zero child out of check,
     /// written out there, so a rule added here goes there too.

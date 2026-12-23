@@ -180,7 +180,7 @@ worth doing.
   percentage of those two and little else. An entry below that gives a figure over
   sixteen positions is already clear of them; one that says "the bench tree" is not. At
   the depth of eleven the same change bought, the suite's total is the latest `Bench:`
-  trailer. Since b61acfa its largest position, perft 4, is about a quarter of it
+  trailer. At b61acfa its largest position, perft 4, is about a quarter of it
   (2,627,910 of 9,939,754, 26.4%) and the next, kiwipete, 14.5%
 - mate distance pruning landed without a strength result that settled. Two runs played
   3,500 games at 10+0.1 against `464d3cc`. The first was an sprt of [0, 10] and failed at
@@ -236,8 +236,9 @@ of these again without saying what is different this time.
   5+0.05 (sprt [0, 10] failed, PR #107): an eval this simple is better off
   taking every draw the history makes available than re-fighting positions it
   half-understands, and the stricter rule spends depth keeping alive games it
-  then loses. Tapered evaluation has since landed and this was not re-measured
-  against it; worth re-asking once king safety lands too.
+  then loses. Tapered evaluation and king safety have since landed, and the
+  repetition test now stops at the last null move (9e649ca). The rule was not
+  re-measured against any of them, so it is worth re-asking.
 - A correction history: a table of the running error between the static
   evaluation and the search results that followed it, keyed by the pawn
   structure, nudging the evaluation the two shortcut gates read. Two SPRT runs
@@ -604,6 +605,11 @@ of these again without saying what is different this time.
   [0, 10] unresolved at the cap, LLR -0.55). A probe at half and double, 1,000 games a
   point with no sprt, read 100 at -14.3 ±17 (95% -31 to +2) and 400 at -2.4 ±15, which does
   not locate the unit's best value. Both constants stay where they were.
+- Reducing less under the null move. At 300,000 nodes a move, 300 pairs each against
+  f424675, a depth divisor of 8 in place of 6 read -17 ±23 and a cap of 2 plies in place of
+  3 on what the evaluation adds read -12 ±20. The other way, a divisor of 4 read +7 ±21 at
+  those nodes and then -0 ±8 over 4,000 games at 10+0.1 against 7256449 (sprt [0, 10]
+  failed at LLR -3.48).
 - SEE pruning in the main search at depths one to three. A quiet losing more than
   50 × depth² on its square went unsearched: -3 ±10 over 2,500 games at 10+0.1 (sprt
   [0, 10] failed at LLR -3.28). Built as first specified it grew the bench tree 15.2%,
@@ -622,6 +628,14 @@ of these again without saying what is different this time.
   fail low open, and 2.56% of the candidate's moves ran past their share. The registration
   said before play that 3,000 games could not resolve +10, so this is unresolved rather than
   rejected.
+- Raising the soft line after a depth whose score fell with the move kept: to at least 65% of
+  the share for a fall of 10 centipawns and to the whole share for 25, with the share taken
+  at 79% in place of 81% so both sides' clocks end level. -3 ±8 over 2,500 games at 10+0.1
+  against 8e088cd (sprt [0, 10] failed at LLR -4.53), at level time.
+- Trying the root moves behind the first in the order of the nodes the depth before spent
+  under each. +2 ±6 over 6,000 games at 10+0.1 against b0600cb (sprt [0, 5] unresolved at the
+  cap, LLR -0.29). The bench tree was 6.2% smaller, and the games neither show that as
+  strength nor rule it out.
 - Halving the history table at each `go` instead of clearing it, the killers still cleared.
   +1 ±9 over 3,000 games at 10+0.1 (sprt [0, 10] unresolved at the cap, LLR -1.85), under
   the +3 the registration named as falsifying it. Time, nodes and rate were level with the
@@ -642,19 +656,22 @@ of these again without saying what is different this time.
   estimate, and the model stayed. A margin on the evaluation under beta later
   replaced it: matched to the model's coverage, it read +2 ±9 over 3,000 games
   (sprt [-10, 0] passed).
-- Replacing the pair term's table with one the held out loss prefers. Two tables that read
+- Replacing the pair term's table with one the held out loss prefers. Three tables that read
   level or better on that loss lost their matches. Fitted at a factor ridge of 3e-8, the rank
   sixteen term widens from 36 to 125 centipawns and gains 0.001962 of cross validated loss
   over the table then shipped, at 13.3 pair standard errors. It lost -80 ±26 over 500 games
   at 10+0.1 (sprt [0, 10] failed at LLR -4.52), and -112 ±26 with the reverse futility
   margin at 175 (LLR -5.53), both at level node rates. The 3e-7 table between them (57
-  centipawns) passed and is the one shipped. A rank eight table with five named features
+  centipawns) passed at +10 ±7 and is the one shipped. The 1e-7 table on the far side of it
+  (91 centipawns) lost -46 ±7 over 6,000 games at 10+0.1 against 9d71072, a fixed sample at
+  0.977 times its rate, so play turns down somewhere between 36 and 91 centipawns while the
+  held out loss is still falling. A rank eight table with five named features
   (phalanx, supported and connected pawns, rooks on open and half open files), refitted at
   3e-7, matched the shipped table's held out loss (+0.000012, 0.3 pair standard errors) and
   then failed non-regression: -21 ±14 over 1,500 games at 10+0.1 (sprt [-10, 0] failed at
   LLR -3.27) at 0.997 times master's rate. The rank eight control without the names was not
-  played, so the loss is not divided between the narrower table and the names. For neither
-  table did a level or better held out loss predict play.
+  played, so the loss is not divided between the narrower table and the names. For none of
+  the three that lost did a level or better held out loss predict play.
 - Lowering the transposition table's age weight in endgames, from eight plies a search at
   full material down to an endgame weight with only kings and pawns left. A screen at two
   million nodes a move over 53,658 positions from games that reach ply 100 found the lower

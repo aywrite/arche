@@ -700,8 +700,8 @@ mod evaluate {
     }
 
     /// Material that cannot mate scores zero from either side, through both
-    /// entry points, since the search reads the cached one and the tuner, the
-    /// model gate and the instruments read the other. The figures in the
+    /// entry points, since the search reads the cached one and the tuner and
+    /// the instruments read the other. The figures in the
     /// comments are what the evaluation returned before the rule; the search
     /// played every one of them as a win.
     #[test]

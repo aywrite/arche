@@ -374,6 +374,7 @@ impl fmt::Display for Report {
 mod tests {
     use super::*;
     use crate::board::Board;
+    use crate::late_move::LATE_MOVE_MIN_DEPTH;
     use crate::misc::Piece;
     use crate::recorder::DEFAULT_CAP;
     use crate::recorder::fixtures::{reservoir_leaves_the_search_where_it_was, suite};
@@ -712,6 +713,29 @@ mod tests {
             .expect("no killer cut past the front");
         assert_eq!(killer.1.index, killer.0.searched - 1);
         assert!(killer.1.history <= killer.0.history_max);
+    }
+
+    /// Some cuts are made by a move that was scouted shallower first, and
+    /// their rows say so. The first move of a node never is, nor is any
+    /// move at a node too shallow to reduce at.
+    #[test]
+    fn a_cut_says_whether_its_move_was_reduced() {
+        let report = run(&suite(), 5, 1, DEFAULT_CAP);
+        let late: Vec<(u8, bool)> = report
+            .rows
+            .iter()
+            .filter_map(|row| row.cut.as_ref().map(|cut| (row.depth, cut)))
+            .inspect(|(_, cut)| assert!(cut.index >= 1 || !cut.reduced))
+            .filter(|(_, cut)| cut.index >= 1)
+            .map(|(depth, cut)| (depth, cut.reduced))
+            .collect();
+        assert!(late.iter().any(|(_, reduced)| *reduced));
+        let shallow = || {
+            late.iter()
+                .filter(|(depth, _)| *depth < LATE_MOVE_MIN_DEPTH)
+        };
+        assert!(shallow().count() > 0, "no later move cut at a shallow node");
+        assert!(shallow().all(|(_, reduced)| !reduced));
     }
 
     #[test]
