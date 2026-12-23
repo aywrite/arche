@@ -2791,7 +2791,7 @@ impl fmt::Display for Board {
         writeln!(f)?;
         writeln!(
             f,
-            "{:?} to play.  | {} {:?} ply: {} move: {} last capture: {} material: {}",
+            "{:?} to play.  | {} {:?} ply: {} move: {} fifty: {} material: {}",
             self.active_color,
             self.castle.as_fen(),
             self.en_passant,
