@@ -21,7 +21,7 @@ pawns standing in front of each king, pawn structure, the squares in front of ea
 squares around each king the enemy pieces attack, and a tempo for the side to move, tapered between
 a middlegame and an endgame score, plus a factorization machine term that prices every pair of
 pieces on the board. The tables, the leaf terms and the pair term were fitted to the engine's own
-games; the material values are hand set.
+games; the material values and one passed pawn weight are hand set.
 
 ### Background
 

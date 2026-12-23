@@ -58,6 +58,17 @@ const BLACK_RANKS: u64 = 0x0000_00ff_ffff_ff00;
 /// On the seventh the stop is the path, so a free path there is exactly a
 /// stop not taken, and the split between those two weights is the bound's
 /// rather than the corpus's.
+///
+/// The endgame half of that free path is the one weight here that is not
+/// fitted. The fit left it at zero, and with the pawn structure's seventh
+/// rank at 19 against the sixth's 50 it put every free passer on the seventh
+/// below the same pawn on the sixth in the ending, by as much as 89 with the
+/// kings where the sixth gains most from them. It is set to 89, the least
+/// that puts none of them below with nothing attacking the stop, which
+/// `a_free_passer_on_the_seventh_is_worth_no_less_than_on_the_sixth` in
+/// `eval/mod.rs` holds. It is this weight rather than the structure's or the
+/// piece square table's because neither of those can tell a free passer from
+/// a blockaded one.
 static PASSER_SQUARES: [i32; COUNTS] = [
     // fourth
     pack(0, -8),
@@ -91,7 +102,7 @@ static PASSER_SQUARES: [i32; COUNTS] = [
     pack(0, 0),
     pack(0, 0),
     pack(0, -41),
-    pack(154, 0),
+    pack(154, 89),
 ];
 
 /// The weight of one count, as the packed pair, read through

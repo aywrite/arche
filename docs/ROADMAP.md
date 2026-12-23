@@ -39,7 +39,9 @@ worth doing.
   distance from its stop and queening squares, whether the stop is taken or attacked, and
   whether the way to the eighth is clear. Fitted freely it put a blockaded passer on the
   seventh above a free one in the ending, the same quiet filter at work, so it was fitted
-  with every weight held to the sign chess expects. Candidate, connected and backward
+  with every weight held to the sign chess expects. That left a free passer on the seventh
+  below one on the sixth in the ending, so its free path there is set by hand to the least
+  that puts it level. Candidate, connected and backward
   pawns, pawn islands, a rook behind the passer and the rule of the square are still
   left out. The tuner is built ([INSTRUMENTS.md](INSTRUMENTS.md)), so a candidate term is one appended
   column whose held-out loss can be read before there is engine code for it. Fitting on
