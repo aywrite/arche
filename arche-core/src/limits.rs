@@ -16,19 +16,25 @@ use std::time::{Duration, Instant};
 /// costs more than the few thousand nodes an overrun can add.
 const POLL_INTERVAL: u64 = 3000;
 
+/// How many nodes the first depth visits before anything may stop it. A
+/// search told to stop before it began still has this much to choose its
+/// move with, and an ordinary first depth ends well inside it: the dearest
+/// of the 1,910 positions in the suites takes 1,310. With eight queens a
+/// side the captures alone can take tens of millions.
+pub(crate) const FIRST_DEPTH_NODES: u64 = 20_000;
+
 /// The share of a budget past which another iteration is not begun, as a
 /// percentage, before the root has said how settled it is.
 ///
-/// An iteration cut short still answers with the root moves it got through,
-/// so with r the time through depth d over the time through d+1, an
-/// iteration begun at share f gets (1-f)·r / (f·(1-r)) of itself done. The
-/// line was put where that is a half, at a median r of 0.29 measured before
-/// any pruning beyond the transposition table. The pruning since has raised
-/// the median to 0.51 in games at 10+0.1, where the same rule would put the
-/// line near two thirds, but the games keep it here: 55% lost and 65%
-/// measured nothing (the roadmap has both). Those moved the line for every
-/// move. The constants below move it a depth at a time, on what the root
-/// says, and leave it here where the root says nothing.
+/// The games keep it here: 55% lost and 65% measured nothing (the roadmap
+/// has both). It was first put where an iteration begun at the line would
+/// get half of itself done by the end of the budget, before the search had
+/// any pruning beyond the transposition table. That took every search to
+/// stop at the budget, where one on a game clock now runs on to its limit,
+/// so the derivation no longer says where the line should go. Those matches
+/// moved the line for every move. The constants below move it a depth at a
+/// time, on what the root says, and leave it here where the root's nodes
+/// say nothing and the move has been kept for three to five depths.
 const SOFT_LIMIT_PERCENT: u128 = 45;
 
 /// Once a depth has been answered the line moves with how much of that
@@ -45,7 +51,7 @@ const UNSETTLED_PERCENT: u128 = 60;
 const UNSETTLED_PERMILLE: u128 = 500;
 
 /// Under this many thousandths the chosen move's nodes say nothing either
-/// way and the line stays at `SOFT_LIMIT_PERCENT`. The table takes cutoffs
+/// way and the node share leaves the line at `SOFT_LIMIT_PERCENT`. The table takes cutoffs
 /// at open windows, so a move it answered from an entry costs a handful of
 /// nodes while its rivals cost a search: cheap to confirm, not contested.
 /// In 200 games of a 10+0.1 match replayed at a node budget, over the
@@ -58,8 +64,25 @@ const TABLE_ANSWERED_PERMILLE: u128 = 100;
 /// it, whatever its nodes say. Still under the share.
 const CHANGED_PERCENT: u128 = 65;
 
-/// How a completed depth spent its nodes at the root, which is what the
-/// soft line reads.
+/// A move kept for one depth since it was last changed sets the line no
+/// lower than `KEPT_ONCE_PERCENT`, and one kept for two no lower than
+/// `KEPT_TWICE_PERCENT`. Over 1,600 positions from
+/// games against other engines, searched to the nodes the game spent, a
+/// move just changed was changed again at the next depth 46% of the time,
+/// one kept once 31%, one kept twice 24% and one kept six depths or more
+/// 6%.
+const KEPT_ONCE_PERCENT: u128 = 55;
+const KEPT_TWICE_PERCENT: u128 = 50;
+
+/// A move kept for this many depths in a row or more sets the line no
+/// higher than `LONG_KEPT_PERCENT`. The cap gives back what the
+/// two floors spend: replayed on node clocks over 1,200 of those positions,
+/// the three together spend 0.999 of what the line spent without them.
+const LONG_KEPT_DEPTHS: u32 = 6;
+const LONG_KEPT_PERCENT: u128 = 42;
+
+/// How a completed depth spent its nodes at the root and how long it has
+/// kept its move, which is what the soft line reads.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct RootNodes {
     /// The nodes searched under the move the depth chose, over every
@@ -69,6 +92,10 @@ pub struct RootNodes {
     pub total: u64,
     /// Whether the move chosen differs from the one the depth before chose.
     pub changed: bool,
+    /// How many depths in a row before this one chose the same move: zero
+    /// at the first depth and at a depth that changed it, one at the depth
+    /// after either.
+    pub kept: u32,
 }
 
 impl RootNodes {
@@ -78,6 +105,17 @@ impl RootNodes {
         if self.changed {
             return CHANGED_PERCENT;
         }
+        let line = self.node_share_percent();
+        match self.kept {
+            1 => line.max(KEPT_ONCE_PERCENT),
+            2 => line.max(KEPT_TWICE_PERCENT),
+            LONG_KEPT_DEPTHS.. => line.min(LONG_KEPT_PERCENT),
+            _ => line,
+        }
+    }
+
+    /// The line the chosen move's share of the depth's nodes sets.
+    fn node_share_percent(self) -> u128 {
         if self.total == 0 {
             return SOFT_LIMIT_PERCENT;
         }
@@ -141,6 +179,8 @@ pub struct Limits {
     clock: Option<Clock>,
     /// The most nodes it may visit, u64::MAX for no budget.
     nodes: u64,
+    /// The node count at which the limits are first looked at.
+    first_check: u64,
 }
 
 impl Limits {
@@ -158,6 +198,7 @@ impl Limits {
             started,
             clock,
             nodes,
+            first_check: 0,
         }
     }
 
@@ -198,6 +239,12 @@ impl Limits {
         }
     }
 
+    /// The node count at which to look at the limits for the first time: the
+    /// start, except in the first depth of a deepening search.
+    pub fn first_check(&self) -> u64 {
+        self.first_check
+    }
+
     /// The node count at which to look at the limits again: every
     /// `POLL_INTERVAL` nodes, or the node budget itself if that comes
     /// first, so a fixed node search stops on the node it names.
@@ -220,14 +267,11 @@ impl Limits {
         self.nodes
     }
 
-    /// The limits one iteration of a deepening search runs under. Until a
-    /// depth has completed there is no move to answer with, so nothing is
-    /// armed. After that the clock applies as it stands, and the budget is
-    /// what the iterations before this one left.
+    /// The limits one iteration of a deepening search runs under. The clock
+    /// applies as it stands, and the budget is what the iterations before
+    /// this one left. Until a depth has been answered neither is looked at
+    /// for `FIRST_DEPTH_NODES`, so an ordinary first depth always finishes.
     pub fn for_iteration(&self, answered: bool, spent: u64) -> Self {
-        if !answered {
-            return Self::starting_at(self.started, None, u64::MAX);
-        }
         Self {
             started: self.started,
             clock: self.clock,
@@ -237,22 +281,25 @@ impl Limits {
             } else {
                 self.nodes.saturating_sub(spent)
             },
+            first_check: if answered { 0 } else { FIRST_DEPTH_NODES },
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Clock, Limits, POLL_INTERVAL, RootNodes, SOFT_LIMIT_PERCENT};
+    use super::{Clock, FIRST_DEPTH_NODES, Limits, POLL_INTERVAL, RootNodes, SOFT_LIMIT_PERCENT};
     use pretty_assertions::assert_eq;
     use std::time::{Duration, Instant};
 
-    /// A depth whose chosen move took this many of its thousand nodes.
+    /// A depth whose chosen move took this many of its thousand nodes, kept
+    /// for three depths, which neither floor nor the cap touches.
     fn took(chosen: u64) -> RootNodes {
         RootNodes {
             chosen,
             total: 1000,
             changed: false,
+            kept: 3,
         }
     }
 
@@ -317,10 +364,16 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_armed_until_a_depth_has_been_answered() {
-        let limits = Limits::starting_at(Instant::now(), Some(Clock::share(Duration::ZERO)), 10);
+    fn the_first_depth_is_not_looked_at_until_it_has_had_its_nodes() {
+        let limits = already_spent();
+        assert_eq!(limits.first_check(), 0);
         let first = limits.for_iteration(false, 0);
-        assert!(!first.expired(1_000_000), "depth one was stoppable");
+        assert_eq!(first.first_check(), FIRST_DEPTH_NODES);
+        assert!(
+            first.expired(FIRST_DEPTH_NODES),
+            "depth one had no clock to stop it"
+        );
+        assert_eq!(limits.for_iteration(true, 0).first_check(), 0);
     }
 
     #[test]
@@ -370,7 +423,7 @@ mod tests {
     }
 
     #[test]
-    fn a_move_the_table_answered_leaves_the_line_where_it_was() {
+    fn a_move_the_table_answered_leaves_the_node_share_line_where_it_was() {
         for chosen in [0, 1, 99] {
             assert_eq!(took(chosen).soft_line_percent(), SOFT_LIMIT_PERCENT);
         }
@@ -381,6 +434,7 @@ mod tests {
         for chosen in [0, 50, 700, 1000] {
             let changed = RootNodes {
                 changed: true,
+                kept: 0,
                 ..took(chosen)
             };
             assert_eq!(changed.soft_line_percent(), 65);
@@ -388,13 +442,57 @@ mod tests {
     }
 
     #[test]
-    fn a_depth_with_no_root_nodes_keeps_the_line_where_it_was() {
+    fn a_move_kept_once_or_twice_sets_the_line_no_lower_than_its_floor() {
+        let kept = |chosen, kept| RootNodes {
+            kept,
+            ..took(chosen)
+        };
+        // written out rather than computed, so moving a constant fails here
+        for chosen in [0, 50, 700, 1000] {
+            assert_eq!(kept(chosen, 1).soft_line_percent(), 55);
+            assert_eq!(kept(chosen, 2).soft_line_percent(), 50);
+        }
+        // a contested root's line is already above both floors
+        assert_eq!(kept(400, 1).soft_line_percent(), 60);
+        assert_eq!(kept(400, 2).soft_line_percent(), 60);
+        // and from the third depth kept the nodes set it alone
+        for depths in 3..6 {
+            assert_eq!(kept(1000, depths).soft_line_percent(), 30);
+            assert_eq!(kept(700, depths).soft_line_percent(), 45);
+        }
+    }
+
+    #[test]
+    fn a_move_kept_six_depths_sets_the_line_no_higher_than_its_cap() {
+        let kept = |chosen, kept| RootNodes {
+            kept,
+            ..took(chosen)
+        };
+        for depths in [6, 7, 40] {
+            assert_eq!(kept(400, depths).soft_line_percent(), 42);
+            assert_eq!(kept(700, depths).soft_line_percent(), 42);
+            assert_eq!(kept(50, depths).soft_line_percent(), 42);
+            // a settled root's line is already under the cap
+            assert_eq!(kept(1000, depths).soft_line_percent(), 30);
+        }
+        assert_eq!(kept(400, 5).soft_line_percent(), 60);
+    }
+
+    #[test]
+    fn a_depth_with_no_root_nodes_keeps_the_node_share_line_where_it_was() {
         let empty = RootNodes {
             chosen: 0,
             total: 0,
             changed: false,
+            kept: 3,
         };
         assert_eq!(empty.soft_line_percent(), SOFT_LIMIT_PERCENT);
+        // the floors and the cap read the count whatever the nodes say
+        let kept = |kept| RootNodes { kept, ..empty };
+        assert_eq!(
+            [1, 2, 6].map(|depths| kept(depths).soft_line_percent()),
+            [55, 50, 42]
+        );
     }
 
     #[test]
@@ -412,6 +510,7 @@ mod tests {
         // and a changed move further still, short of the share
         let changed = RootNodes {
             changed: true,
+            kept: 0,
             ..took(950)
         };
         assert!(at(60).worth_another_iteration(Some(changed)));

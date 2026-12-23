@@ -11,19 +11,19 @@ mod search {
     use crate::engine::Board;
     use crate::engine::Engine;
     use crate::engine::{
-        ASPIRATION_MIN_DEPTH, ASPIRATION_WIDTH, Aspiration, Decision, Limits, MAX_PLY,
-        NULL_MOVE_MIN_DEPTH, NULL_MOVE_REDUCTION, Play, RootBounds, SINGULAR_ENTRY_SLACK,
-        SINGULAR_MARGIN, SINGULAR_MIN_DEPTH, Score, ScoreBound, SearchConfig, SearchOutcome,
-        SearchParameters, SearchResult, TaintPolicy, Value, null_move_reduction,
+        ASPIRATION_MIN_DEPTH, ASPIRATION_WIDTH, Aspiration, Decision,
+        ITERATIVE_REDUCTION_MIN_DEPTH, Limits, MAX_PLY, NULL_MOVE_MIN_DEPTH, NULL_MOVE_REDUCTION,
+        Play, RootBounds, SINGULAR_ENTRY_SLACK, SINGULAR_MARGIN, SINGULAR_MIN_DEPTH, Score,
+        ScoreBound, SearchConfig, SearchOutcome, SearchParameters, SearchResult, TaintPolicy,
+        Value, null_move_reduction,
     };
     use crate::late_move::{
         DEEP_REDUCTION, DEEP_REDUCTION_MIN_DEPTH, LATE_MOVE_MIN_DEPTH, LATE_MOVE_REDUCTION,
         LATE_MOVE_THRESHOLD,
     };
-    use crate::limits::{Clock, RootNodes};
+    use crate::limits::{Clock, FIRST_DEPTH_NODES, RootNodes};
     use crate::misc::{Color, Piece};
     use crate::transposition::Floor;
-    use crate::value::CHECKMATE_THRESHOLD;
     use pretty_assertions::assert_eq;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -189,6 +189,7 @@ mod search {
             TABLE_BYTES,
             SearchConfig {
                 move_memory: true,
+                continuation_history: true,
                 ..SearchConfig::reference()
             },
         )
@@ -367,6 +368,56 @@ mod search {
             Some(planted),
             "the excluded search stored over the entry"
         );
+    }
+
+    /// The depth a node's own entry is stored at after a search of it at
+    /// `depth` against `beta`, with `planted` in the table first. Castling
+    /// is open to both sides.
+    fn stored_depth(config: SearchConfig, depth: u8, beta: Score, planted: Option<&str>) -> u8 {
+        let fen = "r3k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R w KQkq - 0 1";
+        let mut e = AlphaBeta::with_config(Board::from_fen(fen).unwrap(), 1 << 20, config);
+        if let Some(name) = planted {
+            let play = play_named(&e.board, name);
+            assert!(e.transpositions.record_cutoff(
+                &e.board,
+                play,
+                Value::clean(0),
+                1,
+                crate::transposition::NO_EVAL
+            ));
+        }
+        assert!(
+            e.alpha_beta(beta - 1, beta, depth, false, RootBounds::Beta, None)
+                .is_ok(),
+            "an unlimited search aborted"
+        );
+        let (_, found) =
+            e.transpositions
+                .probe(&e.board, Score::MIN + 1, Score::MAX - 1, 0, false, false);
+        found.depth().expect("the node stored its answer")
+    }
+
+    /// The reduction is asked of a node the table has no move for, from its
+    /// floor up, and both the floor and the ceiling such a node stores are
+    /// at the depth it was searched to. A castle in the table is a move,
+    /// though it is not searched ahead of the generator.
+    #[test]
+    fn a_node_with_no_table_move_is_searched_a_ply_shallower() {
+        const FLOOR: u8 = ITERATIVE_REDUCTION_MIN_DEPTH;
+        let on = SearchConfig::default();
+        let off = SearchConfig::without("internal_iterative_reductions")
+            .expect("a switch")
+            .config();
+        // a beta every move answers above, then one that none reaches
+        for beta in [-900, 900] {
+            let stored = |config, depth, planted| stored_depth(config, depth, beta, planted);
+            assert_eq!(stored(on, FLOOR, None), FLOOR - 1);
+            assert_eq!(stored(on, FLOOR + 1, None), FLOOR);
+            assert_eq!(stored(on, FLOOR - 1, None), FLOOR - 1, "under it");
+            assert_eq!(stored(on, FLOOR, Some("e2e4")), FLOOR, "a table move");
+            assert_eq!(stored(on, FLOOR, Some("e1g1")), FLOOR, "a castle");
+            assert_eq!(stored(off, FLOOR, None), FLOOR, "switched off");
+        }
     }
 
     #[test]
@@ -569,6 +620,23 @@ mod search {
             panic!("an unlimited search aborted");
         };
         assert_eq!(value.score, exact.score);
+    }
+
+    #[test]
+    fn a_proof_carries_the_taint_of_the_scout_that_asked_for_it() {
+        // the probe and the proof read no draw here, so a taint in the
+        // answer can only be the scout's
+        let mut e = reference(Board::from_fen("8/8/8/8/8/8/2k4P/K7 w - - 0 1").unwrap());
+        let m = play_named(&e.board, "h2h4");
+        assert!(e.board.make_move(&m));
+        for scout in [Value::clean(0), Value::tainted(0)] {
+            // the lowest alpha there is, which the probe beats
+            let (alpha, beta) = (Score::MIN + 2, Score::MAX);
+            let Ok(value) = e.windowed_rest(scout, alpha, beta, 3, 1, RootBounds::Neither) else {
+                panic!("an unlimited search aborted");
+            };
+            assert_eq!(value.tainted, scout.tainted);
+        }
     }
 
     #[test]
@@ -1219,8 +1287,8 @@ mod search {
 
     #[test]
     fn deepening_with_no_time_budget_still_answers_depth_one() {
-        // depth one runs whatever the clock says, so a spent clock still
-        // gets a legal move back
+        // depth one has its first nodes whatever the clock says, so a
+        // spent clock still gets a legal move back
         let mut e = engine(Board::new());
         let options = SearchParameters::new(None, already_spent());
         let mut depths = Vec::new();
@@ -1259,6 +1327,30 @@ mod search {
                 e.nodes
             );
         }
+    }
+
+    #[test]
+    fn an_answer_from_the_depth_before_reports_the_tables_fill_now() {
+        // a table small enough for a few hundred nodes to move the figure.
+        // Under some of these budgets the iteration stops before it has a
+        // move, and the depth before answers with what the table holds now
+        let mut stale = 0;
+        for limit in (50..6_000).step_by(97) {
+            let mut e = AlphaBeta::with_table_bytes(Board::new(), 64 * 1024);
+            let options = SearchParameters::new(None, nodes_only(limit));
+            let mut reported = (0, 0);
+            let outcome = e.iterative_deepening_search(options, |_, result, _, _| {
+                reported = (result.nodes, result.hashfull)
+            });
+            let SearchOutcome::Aborted(Some(result)) = outcome else {
+                panic!("expected a move under a budget of {limit}, got {outcome:?}")
+            };
+            if reported.0 + e.nodes == limit {
+                assert_eq!(result.hashfull, e.transpositions.hashfull(), "{limit}");
+                stale += usize::from(reported.1 != result.hashfull);
+            }
+        }
+        assert!(stale > 0, "no budget moved the fill past the last report");
     }
 
     #[test]
@@ -1488,24 +1580,28 @@ mod search {
     }
 
     /// The soft line reads the nodes under the move a depth chose against
-    /// the nodes under every root move, and whether the move changed from
-    /// the depth before. Two root moves, counted twice and once.
+    /// the nodes under every root move, whether the move changed from the
+    /// depth before, and how many depths have kept it. Two root moves,
+    /// counted twice and once.
     #[test]
-    fn the_root_nodes_name_the_chosen_move_and_whether_it_changed() {
+    fn the_root_nodes_name_the_chosen_move_whether_it_changed_and_how_long_it_was_kept() {
         let mut e = engine(Board::new());
         let (chosen, other) = (play_named(&e.board, "e2e4"), play_named(&e.board, "d2d4"));
         e.count_root_nodes(chosen, 300);
         e.count_root_nodes(other, 200);
         e.count_root_nodes(chosen, 100);
-        let line = |before| e.root_nodes_for(chosen, before);
+        let line = |before| e.root_nodes_for(chosen, before, 4);
         assert_eq!(
             line(Some(other)),
             RootNodes {
                 chosen: 400,
                 total: 600,
-                changed: true
+                changed: true,
+                kept: 0
             }
         );
+        // a depth that keeps the move counts one more than the depth before
+        assert_eq!((line(Some(chosen)).kept, line(None).kept), (5, 0));
         assert_eq!(
             (line(Some(chosen)).changed, line(None).changed),
             (false, false)
@@ -1513,7 +1609,8 @@ mod search {
         assert_eq!(line(None).chosen, 400);
         // a move no search reached took nothing
         assert_eq!(
-            e.root_nodes_for(play_named(&e.board, "a2a3"), None).chosen,
+            e.root_nodes_for(play_named(&e.board, "a2a3"), None, 0)
+                .chosen,
             0
         );
     }
@@ -1533,6 +1630,7 @@ mod search {
         });
         assert_eq!(e.soft_lines.len(), 7);
         let (mut re_searched, mut changed) = (0, 0);
+        let (mut kept, mut longest) = (0, 0);
         let mut before = None;
         for (depth, line) in (1..).zip(&e.soft_lines) {
             let of_depth: Vec<_> = searches.iter().filter(|s| s.0 == depth).collect();
@@ -1552,10 +1650,14 @@ mod search {
                 "depth {depth}"
             );
             changed += usize::from(line.changed);
+            kept = if before == Some(play) { kept + 1 } else { 0 };
+            assert_eq!(line.kept, kept, "depth {depth}");
+            longest = longest.max(kept);
             before = Some(play);
         }
         assert!(re_searched > 0, "no depth searched again");
         assert!(changed > 0, "no depth changed its move");
+        assert!(longest > 0, "no depth kept its move");
     }
 
     /// A search stopped by its budget says it spent the budget, whichever
@@ -1627,7 +1729,8 @@ mod search {
 
     #[test]
     fn a_stop_flag_already_set_still_answers_the_first_depth() {
-        // the flag is armed the way the clock is, so depth one runs
+        // the flag waits for the nodes depth one is given, as the clock
+        // does, and this depth one ends well inside them
         let mut e = engine(Board::new());
         let stop = Arc::new(AtomicBool::new(true));
         let options = SearchParameters::stoppable(None, Limits::unlimited(), Arc::clone(&stop));
@@ -1663,20 +1766,91 @@ mod search {
         assert!(result.nodes > 0);
     }
 
-    /// The clock and the node budget are armed the same way, which `Limits`
-    /// says of itself; this is the flag.
-    #[test]
-    fn the_stop_flag_is_not_armed_until_a_depth_has_been_answered() {
-        let stop = Arc::new(AtomicBool::new(false));
-        let options = SearchParameters::stoppable(None, Limits::unlimited(), Arc::clone(&stop));
-        let (_, unarmed) = options.for_iteration(false, 0);
-        assert!(unarmed.is_none(), "the first iteration was stoppable");
-        let (_, armed) = options.for_iteration(true, 0);
-        let armed = armed.expect("an answered search was not stoppable");
-        assert!(
-            Arc::ptr_eq(&armed, &stop),
-            "the armed flag is not the caller's"
+    /// The three things that stop a search, each already spent when it
+    /// begins.
+    fn spent_before_it_began() -> [(&'static str, SearchParameters); 3] {
+        let stop = Arc::new(AtomicBool::new(true));
+        [
+            ("clock", SearchParameters::new(None, already_spent())),
+            ("budget", SearchParameters::new(None, nodes_only(0))),
+            (
+                "flag",
+                SearchParameters::stoppable(None, Limits::unlimited(), stop),
+            ),
+        ]
+    }
+
+    /// What a search answers when it is stopped inside its first depth, with
+    /// what every such answer has to be: legal, reported once, as a floor,
+    /// and had for the nodes the first depth is given and no more.
+    fn stopped_in_the_first_depth(
+        fen: &str,
+        why: &str,
+        options: SearchParameters,
+    ) -> (AlphaBeta, SearchResult) {
+        let mut e = engine(Board::from_fen(fen).unwrap());
+        let mut said = Vec::new();
+        let outcome = e.iterative_deepening_search(options, |depth, result, _, bound| {
+            said.push((depth, result.best_move, bound))
+        });
+        let SearchOutcome::Aborted(Some(result)) = outcome else {
+            panic!("{fen}, {why}: not stopped with an answer: {outcome:?}")
+        };
+        assert_eq!(result.nodes, FIRST_DEPTH_NODES, "{fen}, {why}");
+        assert_eq!(
+            said,
+            vec![(1, result.best_move, ScoreBound::Lower)],
+            "{fen}, {why}"
         );
+        assert!(
+            Board::from_fen(fen).unwrap().make_move(&result.best_move),
+            "{fen}, {why}: {} is not legal",
+            result.best_move
+        );
+        (e, result)
+    }
+
+    /// The root moves searched, in order. An illegal one counts no nodes.
+    fn searched_at_the_root(e: &AlphaBeta) -> Vec<Play> {
+        let searched = e.root_nodes.iter().filter(|(_, nodes)| *nodes > 0);
+        searched.map(|(play, _)| *play).collect()
+    }
+
+    /// Eleven queens a side, and nine, which a game can reach. The first
+    /// root move alone takes four and nine million nodes here, and the
+    /// whole of depth one thirty and sixty five million.
+    #[test]
+    fn a_first_depth_that_explodes_in_its_first_move_can_be_stopped() {
+        for fen in [
+            "qqqqkqqq/qq4qq/8/8/8/8/QQ4QQ/QQQQKQQQ w - - 0 40",
+            "r3Q1q1/k2K4/3Q1q1Q/2Rq1Q1q/5QqQ/qRq1q3/3rQ3/Q1Q1q3 b - - 0 80",
+        ] {
+            for (why, options) in spent_before_it_began() {
+                let (e, result) = stopped_in_the_first_depth(fen, why, options);
+                assert_eq!(
+                    searched_at_the_root(&e),
+                    vec![result.best_move],
+                    "{fen}, {why}"
+                );
+            }
+        }
+    }
+
+    /// Stopped after a move has been searched, the depth answers with the
+    /// best it holds rather than with the move it happened to try first.
+    #[test]
+    #[cfg_attr(
+        feature = "machine-test",
+        ignore = "pins a move chosen with the shipped factor table, which the test rank replaces"
+    )]
+    fn a_first_depth_stopped_later_answers_with_the_best_move_it_holds() {
+        let fen = "6QK/q7/q2Q4/krQ4Q/1q3r2/n4qq1/4qn1Q/QQ4q1 w - - 0 40";
+        for (why, options) in spent_before_it_began() {
+            let (e, result) = stopped_in_the_first_depth(fen, why, options);
+            let searched = searched_at_the_root(&e);
+            assert!(searched.contains(&result.best_move), "{why}");
+            assert_ne!(result.best_move, searched[0], "{why}");
+        }
     }
 
     #[test]
@@ -2233,15 +2407,9 @@ mod search {
         let Ok(value) = e.alpha_beta(beta - 1, beta, 6, true, RootBounds::Neither, None) else {
             panic!("nothing was armed to abort this search");
         };
-        assert!(
-            value.score >= beta,
-            "the pass did not fail high, so nothing was clamped: {}",
-            value.score
-        );
-        assert!(
-            value.score < CHECKMATE_THRESHOLD,
-            "a mate proved only through a pass came back as one: {}",
-            value.score
+        assert_eq!(
+            value.score, beta,
+            "a mate proved only through a pass answers beta and no more"
         );
     }
 
@@ -2293,16 +2461,66 @@ mod search {
         let Ok(value) = e.alpha_beta(beta - 1, beta, 5, true, RootBounds::Neither, None) else {
             panic!("nothing was armed to abort this search");
         };
-        assert!(
-            value.score >= beta,
-            "the pass did not fail high, so nothing was clamped: {}",
-            value.score
+        assert_eq!(
+            value.score, beta,
+            "a mate proved only through a pass answers beta and no more"
         );
-        assert!(
-            value.score < CHECKMATE_THRESHOLD,
-            "a mate proved only through a pass came back as one: {}",
-            value.score
+    }
+
+    /// Whether a score is one no search should answer: past anything the
+    /// material here could evaluate to, and short of a mate.
+    fn neither_an_eval_nor_a_mate(score: Score) -> bool {
+        score.abs() > 10_000 && !crate::value::is_mate(score)
+    }
+
+    /// Two rooks against a bare king, a mate in five. Passes find
+    /// mates here before the root finds the real one.
+    const TWO_ROOKS: &str = "8/2R5/8/8/4k3/8/7K/7R w - - 0 1";
+
+    #[test]
+    fn a_mate_behind_a_pass_never_reaches_the_root_as_a_score() {
+        // a fail high at depth nine used to report the pass's mate capped
+        // at 28999, a point short of the mate window
+        let mut e = engine(Board::from_fen(TWO_ROOKS).unwrap());
+        let mut reports = Vec::new();
+        let outcome = e.iterative_deepening_search(
+            SearchParameters::to_depth(14),
+            |depth, result, _, bound| {
+                reports.push((depth, result.score, bound));
+            },
         );
+        assert_eq!(completed(outcome).checkmate_in(), Some(5));
+        for (depth, score, bound) in reports {
+            assert!(
+                !neither_an_eval_nor_a_mate(score),
+                "depth {depth} reported {score} as {bound:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_mate_behind_a_pass_is_stored_as_the_bound_it_proved() {
+        // the parent of a node that passes. Black takes the knight and is
+        // mated, or pushes the pawn, after which white's pass leaves black
+        // only the capture and finds the mate. The push is best, so the
+        // entry is a ceiling made from the pass, and it is the bound that
+        // was asked about rather than one near a mate
+        let mut board = Board::from_fen("7k/5K1N/8/p7/8/P7/Q7/8 b - - 0 1").unwrap();
+        let mut e = passing(board.clone());
+        let push = play_named(&board, "a5a4");
+        assert!(board.make_move(&push));
+        let alpha = -crate::eval::eval(&board);
+        let Ok(value) = e.alpha_beta(alpha, alpha + 1, 6, true, RootBounds::Neither, None) else {
+            panic!("nothing was armed to abort this search");
+        };
+        assert_eq!(value.score, alpha);
+        let (probe, _) = e
+            .transpositions
+            .probe(&e.board, alpha, alpha + 1, 6, false, false);
+        let crate::transposition::Probe::Cut(stored) = probe else {
+            panic!("the node stored no ceiling");
+        };
+        assert_eq!(stored.score, alpha);
     }
 
     /// One ply short of the fifty move horizon. Every move white has resets
@@ -3054,7 +3272,7 @@ mod search {
         // the old cap was twenty plies from the root. Which search depth
         // clears it with room moves with every pruning change
         let mut e = engine(Board::from_fen(SHARP_MIDDLEGAME).unwrap());
-        let result = completed(e.search(10));
+        let result = completed(e.search(11));
         assert!(
             result.selective_depth > 20,
             "quiescence stopped at {} plies",
@@ -3800,6 +4018,7 @@ mod reductions {
     use crate::board::fens::SHARP_MIDDLEGAME;
     use crate::census::Table;
     use crate::engine::{AlphaBeta, Board, Decision, FailSoft, Node, RootBounds, Score};
+    use crate::forced;
     use crate::late_move;
     use crate::play::Play;
     use crate::recorder::{Sampler, Window};
@@ -3903,6 +4122,72 @@ mod reductions {
         assert_eq!(row.reduction, 1);
     }
 
+    /// The gap of the one decision of a kind the engine was armed for.
+    fn the_gap(e: &mut AlphaBeta) -> i32 {
+        let sampled = e
+            .disarm_forced()
+            .and_then(|arm| arm.sampler)
+            .expect("the instrument was armed")
+            .drain();
+        assert_eq!(sampled.taken.len(), 1);
+        sampled.taken[0].gap.expect("the decision read a bound")
+    }
+
+    /// An engine sampling the decisions of one kind taken at `from` plies
+    /// and up.
+    fn deciding(fen: &str, kind: forced::Kind, from: u8) -> AlphaBeta {
+        let mut e = AlphaBeta::with_table_bytes(Board::from_fen(fen).unwrap(), TABLE_BYTES);
+        let kinds = forced::Kinds::of(&[kind]);
+        e.arm_forced(forced::Arm::recording(Sampler::every(1), kinds, from, 0));
+        e
+    }
+
+    /// The forced instrument's gap is how far the answer cleared the bound
+    /// the decision was read against: alpha for a trusted scout, beta for
+    /// the two shortcuts.
+    #[test]
+    fn a_forced_rows_gap_is_how_far_the_answer_cleared_its_bound() {
+        let mut e = deciding(SHARP_MIDDLEGAME, forced::Kind::TrustedScout, 3);
+        let (m, _) = quiets(&e);
+        let staged = staged(&e, &m, 5, None);
+        assert!(e.board.make_move(&m));
+        let (alpha, beta): (Score, Score) = (5000, 5001);
+        let Ok(scout) = e.windowed(alpha, beta, 3, &staging(1, staged), RootBounds::Neither) else {
+            panic!("an unlimited search aborted");
+        };
+        assert!(scout.score < alpha, "the scout did not fail low");
+        assert_eq!(the_gap(&mut e), i32::from(alpha) - i32::from(scout.score));
+
+        // the margin is off at depth seven, where the pass is on
+        for (kind, depth) in [
+            (forced::Kind::ReverseFutility, 3),
+            (forced::Kind::NullMove, 7),
+        ] {
+            let mut e = deciding(SHARP_MIDDLEGAME, kind, depth);
+            let beta = crate::eval::eval(&e.board) - 600;
+            let answer = e.shortcuts(
+                beta - 1,
+                beta,
+                depth,
+                false,
+                true,
+                RootBounds::Neither,
+                &mut Taint::default(),
+                &mut None,
+            );
+            let Ok(Some(value)) = answer else {
+                panic!("the {} did not answer", kind.word());
+            };
+            assert!(value.score > beta, "{}", kind.word());
+            assert_eq!(
+                the_gap(&mut e),
+                i32::from(value.score) - i32::from(beta),
+                "{}",
+                kind.word()
+            );
+        }
+    }
+
     /// A skipped move is recorded against the bounds as the move is
     /// reached: alpha as a move before it raised it, not the alpha the node
     /// opened with.
@@ -3959,6 +4244,41 @@ mod reductions {
         let staged = staged(&e, &m, 5, Some(0));
         assert_eq!(staged.features.history, -16);
         assert_eq!(staged.features.history_max, 0);
+    }
+
+    /// The ledger describes quiet moves, so a reduced losing capture is
+    /// not staged for it.
+    #[test]
+    fn a_reduced_losing_capture_is_not_staged() {
+        let mut e = engine(SHARP_MIDDLEGAME);
+        let (quiet, _) = quiets(&e);
+        let moves = e.board.generate_moves();
+        let capture = *moves
+            .iter()
+            .find(|m| m.capture.is_some())
+            .expect("a capture");
+        let node = Node::open(
+            3,
+            false,
+            Some(0),
+            Table::Miss,
+            0,
+            None,
+            FailSoft::open(0, 1, RootBounds::Neither, Taint::default()),
+        );
+        let mut rules = late_move::Rules::new(&e.deciding(), &node, None);
+        assert!(
+            e.stage_scout(&node, &mut rules, &moves, &quiet, 1)
+                .is_some()
+        );
+        assert!(
+            e.stage_scout(&node, &mut rules, &moves, &quiet, 0)
+                .is_none()
+        );
+        assert!(
+            e.stage_scout(&node, &mut rules, &moves, &capture, 1)
+                .is_none()
+        );
     }
 
     /// The reduction column reads what `windowed` was handed.

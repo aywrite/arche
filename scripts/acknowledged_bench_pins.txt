@@ -1,7 +1,7 @@
 # Commits on master whose stated bench does not match the counts their own
 # tree pins. check_bench_pins.py reports these and steps over them, because a
-# landed commit cannot be rewritten and one lapse would otherwise fail every
-# release after it.
+# landed commit cannot be rewritten and one lapse would otherwise fail the
+# next release.
 #
 # One `<sha> <stated> <pinned>` line each. The numbers are part of the entry,
 # so a commit whose figures are not these two is not acknowledged. An entry is
@@ -31,3 +31,12 @@ f42bfa7 9939754 10026152
 9afde98 9939754 10026152
 fceaf76 9939754 10026152
 c2c8414 9939754 10026152
+
+# 2026-12-23, the pawn attack shifts of PR #442, written before internal
+# iterative reduction (7739670) and rebased onto it
+006239b 11241651 7739670
+
+# 2026-12-23, the null move answer of PR #435, written before internal
+# iterative reduction (7739670) and rebased onto it. Its tree moved the
+# count to 7739763 and left the pin behind
+bae93e6 11241651 7739670

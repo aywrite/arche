@@ -18,9 +18,7 @@ use crate::residual::{Sample, Shortcut};
 use crate::transposition::{
     DEFAULT_TABLE_BYTES, Floor, Found, NO_EVAL, Probe, SignatureCounters, TranspositionTable,
 };
-use crate::value::{
-    MateDistanceWindow, Taint, Value, below_the_mate_window, is_mate, mate_distance_window,
-};
+use crate::value::{MateDistanceWindow, Taint, Value, is_mate, mate_distance_window};
 use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
@@ -107,6 +105,11 @@ const SINGULAR_ENTRY_SLACK: u8 = 3;
 // search is held to. A second move that comes within it is close enough
 // that the table move is not singular. An opening value; not swept.
 const SINGULAR_MARGIN: Score = 2;
+
+// The shallowest node searched a ply shallower for want of a table move.
+// The conventional floor. Over 300 game positions searched to depth twelve
+// a floor of six saved a fifth of the nodes this one does.
+const ITERATIVE_REDUCTION_MIN_DEPTH: u8 = 4;
 
 /// How many plies shallower than the node a pass at `depth` is searched.
 /// `eval_beta` is how far the static evaluation stands above beta at the
@@ -286,7 +289,8 @@ impl FailSoft {
 /// as its moves come back. The late move rules, the census, the effort
 /// instrument and the ledger all read it.
 pub(crate) struct Node {
-    /// The node's depth, the check extension included.
+    /// The node's depth, the check extension and the internal iterative
+    /// reduction included.
     pub(crate) depth: u8,
     pub(crate) in_check: bool,
     /// The ply the quiet memories are read at, or none.
@@ -445,7 +449,8 @@ pub trait Engine {
     ///
     /// One report is not a completed iteration: the answer an aborted
     /// iteration replaces a completed one with is reported too, as a lower
-    /// bound, since nothing else would have named it.
+    /// bound, since nothing else would have named it. So is the answer of a
+    /// first depth that was stopped.
     fn iterative_deepening_search(
         &mut self,
         search_options: SearchParameters,
@@ -481,13 +486,14 @@ impl SearchParameters {
         }
     }
 
-    /// Everything one iteration may be stopped by. Until a depth has been
-    /// answered there is nothing to answer with, so nothing (clock, budget
-    /// or flag) may stop the search; that is what makes every `go` end in a
-    /// real move.
+    /// Everything one iteration may be stopped by. The flag is read where
+    /// the limits are, so in the first depth it too waits for the nodes
+    /// `Limits::for_iteration` gives that depth.
     fn for_iteration(&self, answered: bool, spent: u64) -> (Limits, Option<Arc<AtomicBool>>) {
-        let stop = if answered { self.stop.clone() } else { None };
-        (self.limits.for_iteration(answered, spent), stop)
+        (
+            self.limits.for_iteration(answered, spent),
+            self.stop.clone(),
+        )
     }
 
     /// A search to a fixed depth and nothing else: no clock, no budget.
@@ -496,64 +502,116 @@ impl SearchParameters {
     }
 }
 
-/// The policies a search runs under: the shortcuts it takes and the scores
-/// it trusts. Each changes the tree searched, so changing one moves the
-/// bench.
-///
-/// Two configurations are named. The reference has every shortcut off and
-/// every refusal on: alpha-beta with a table that never introduces a pruning
-/// error, though a cutoff from a deeper entry can return a different
-/// fail-soft value. The exactness tests check that a position searched warm
-/// answers as it does cold, deepened as it does direct, and with a small
-/// table as with a large one. The default is what the engine plays with.
-///
-/// A switch that rides on another is never asked with that one off, which
-/// `a_rule_asked_only_under_another_has_no_site_with_that_one_off` holds.
-/// The late move switches are described where they are decided, in
-/// `late_move.rs`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SearchConfig {
-    /// What the search does about draw tainted transposition scores. What
-    /// each policy costs is measured with `bench hash <MB> taint <word>`.
-    pub taint: TaintPolicy,
+/// Writes [`SearchConfig`] and everything that has to name each of its
+/// switches: the fields, the table a run names them by, the reference and
+/// the default. The switches are listed once, below, each with what it does
+/// and whether the engine plays with it on.
+macro_rules! search_config {
+    ($($(#[$doc:meta])* $switch:ident: $default:literal,)*) => {
+        /// The policies a search runs under: the shortcuts it takes and the scores
+        /// it trusts. Each changes the tree searched, so changing one moves the
+        /// bench.
+        ///
+        /// Two configurations are named. The reference has every shortcut off and
+        /// every refusal on: alpha-beta with a table that never introduces a pruning
+        /// error, though a cutoff from a deeper entry can return a different
+        /// fail-soft value. The exactness tests check that a position searched warm
+        /// answers as it does cold, deepened as it does direct, and with a small
+        /// table as with a large one. The default is what the engine plays with.
+        ///
+        /// A switch that rides on another is never asked with that one off, which
+        /// `a_rule_asked_only_under_another_has_no_site_with_that_one_off` holds.
+        /// The late move switches are described where they are decided, in
+        /// `late_move.rs`.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub struct SearchConfig {
+            /// What the search does about draw tainted transposition scores. What
+            /// each policy costs is measured with `bench hash <MB> taint <word>`.
+            pub taint: TaintPolicy,
+            $($(#[$doc])* pub $switch: bool,)*
+        }
+
+        impl SearchConfig {
+            const SWITCH_COUNT: usize = [$(stringify!($switch)),*].len();
+
+            /// The switches a run may name, each beside the function that
+            /// turns it off, in field order.
+            ///
+            /// `taint` is not among them: it is a policy with four values
+            /// rather than a switch, and `residuals` already takes it.
+            pub const SWITCHES: [(&'static str, TurnOff); Self::SWITCH_COUNT] =
+                [$((stringify!($switch), |config| config.$switch = false)),*];
+
+            /// The search with every shortcut off: what the exactness tests hold
+            /// the search to, and the side a shortcut is measured against.
+            pub const fn reference() -> Self {
+                Self {
+                    taint: TaintPolicy::Refuse,
+                    $($switch: false,)*
+                }
+            }
+        }
+
+        impl Default for SearchConfig {
+            /// What the engine plays with: every shortcut on, the memories on, and
+            /// the table trusted behind the fifty move guard. Trusting tainted
+            /// scores beat refusing them by +48 ±23 over 308 games at 5+0.05
+            /// (286c60b); refusing paid in shallower endgame search. The guard cost
+            /// nothing a match could see and covers the one regime where a wrong
+            /// cutoff provably loses.
+            fn default() -> Self {
+                Self {
+                    taint: TaintPolicy::Rule50,
+                    $($switch: $default,)*
+                }
+            }
+        }
+    };
+}
+
+search_config! {
     /// Whether a node near the leaves may answer from its static evaluation
     /// alone when that stands far enough above beta.
-    pub reverse_futility: bool,
+    reverse_futility: true,
     /// Whether a node whose eval already stands above beta may hand the
     /// move to the other side and answer from a reduced search of that.
-    pub null_move: bool,
+    null_move: true,
     /// Whether the null move reduction grows with depth and with the eval's
     /// margin over beta rather than being the flat two. Rides on
     /// `null_move`, and changes no node's eligibility to pass.
-    pub adaptive_null_move: bool,
+    adaptive_null_move: true,
     /// Whether quiescence may skip a capture that leaves the standing eval
     /// a margin short of alpha with its piece counted as fully won.
-    pub delta_margin: bool,
+    delta_margin: true,
     /// Whether quiescence may skip a capture the swap prices as losing. The
     /// swap sees no pins and nothing beyond its square.
-    pub see_pruning: bool,
+    see_pruning: true,
     /// Whether a late quiet at a full width node is scouted shallower
     /// first and searched at full depth only when the scout beats alpha.
-    pub late_move_reductions: bool,
+    late_move_reductions: true,
     /// Whether the scout of a late quiet whose index reaches a floor rising
     /// with depth runs a ply shallower still. Rides on
     /// `late_move_reductions`.
-    pub deep_reductions: bool,
+    deep_reductions: true,
     /// Whether a late quiet at depth four and up is searched at all when
     /// the static evaluation stands a margin under beta. Rides on
     /// `late_move_reductions`.
-    pub late_move_pruning: bool,
+    late_move_pruning: true,
+    /// Whether a late capture the swap prices as losing is scouted
+    /// shallower as a late quiet is, by the table's amount alone. Rides on
+    /// `late_move_reductions`.
+    losing_capture_reductions: true,
     /// Whether a quiet move at depths one to three is dropped when the
     /// static evaluation plus a margin a ply cannot reach alpha.
-    pub quiet_futility: bool,
+    quiet_futility: true,
     /// Whether a quiet move at depths one to three is dropped once the node
     /// has searched `LATE_MOVE_COUNT` moves a ply. Separate from
     /// `quiet_futility` so an ablation can tell the two apart.
-    pub late_move_count: bool,
+    late_move_count: true,
     /// Whether the late move reduction's amount is read off the table by
     /// depth and move index rather than being the flat ply. Rides on
     /// `late_move_reductions`.
-    pub reduction_table: bool,
+    reduction_table: true,
     /// Whether a node orders its quiet moves by the killers and the history
     /// table. Off in the reference, which keeps the pinned reference tree
     /// the one alpha-beta and the capture ordering produce.
@@ -562,7 +620,7 @@ pub struct SearchConfig {
     /// the same either way and only the tree moves. Under the default a
     /// shortcut fires against the window the parent's search order
     /// produced, so the default's move and score may move too.
-    pub move_memory: bool,
+    move_memory: true,
     /// Whether the deepening loop opens each iteration from
     /// `ASPIRATION_MIN_DEPTH` on at a window around the last one's score,
     /// widening the side that fails until the score lands inside.
@@ -571,17 +629,20 @@ pub struct SearchConfig {
     /// rather than what it answers, so the reference's pinned tree stays
     /// the control. Only the deepening loop reads it, so a search asked for
     /// a fixed depth opens full.
-    pub aspiration: bool,
+    aspiration: true,
     /// Whether a deep node whose table move stands a margin above every
     /// other move, shown by a half depth search with that move excluded,
     /// searches the table move a ply deeper.
-    pub singular_extensions: bool,
+    singular_extensions: true,
+    /// Whether a node at depth four and up that the table has no move for is
+    /// searched a ply shallower: internal iterative reduction.
+    internal_iterative_reductions: true,
     /// Whether the search tells the move ordering what it played, so a
     /// quiet's history adds the continuation table's entry under the move
     /// that reached the node. Off, the table is never written or read and
     /// the history is the butterfly table alone. It does nothing with
     /// `move_memory` off.
-    pub continuation_history: bool,
+    continuation_history: true,
 }
 
 /// What to do with a draw tainted score: one stored by a search that read
@@ -681,40 +742,6 @@ impl Ablation {
 }
 
 impl SearchConfig {
-    /// The switches a run may name, each beside the function that turns it
-    /// off, in field order. A switch the table leaves out fails
-    /// `turning_every_switch_off_gives_the_reference`.
-    ///
-    /// `taint` is not among them: it is a policy with four values rather
-    /// than a switch, and `residuals` already takes it.
-    pub const SWITCHES: [(&'static str, TurnOff); 15] = [
-        ("reverse_futility", |config| config.reverse_futility = false),
-        ("null_move", |config| config.null_move = false),
-        ("adaptive_null_move", |config| {
-            config.adaptive_null_move = false
-        }),
-        ("delta_margin", |config| config.delta_margin = false),
-        ("see_pruning", |config| config.see_pruning = false),
-        ("late_move_reductions", |config| {
-            config.late_move_reductions = false
-        }),
-        ("deep_reductions", |config| config.deep_reductions = false),
-        ("late_move_pruning", |config| {
-            config.late_move_pruning = false
-        }),
-        ("quiet_futility", |config| config.quiet_futility = false),
-        ("late_move_count", |config| config.late_move_count = false),
-        ("reduction_table", |config| config.reduction_table = false),
-        ("move_memory", |config| config.move_memory = false),
-        ("aspiration", |config| config.aspiration = false),
-        ("singular_extensions", |config| {
-            config.singular_extensions = false
-        }),
-        ("continuation_history", |config| {
-            config.continuation_history = false
-        }),
-    ];
-
     /// The default with one switch off, or none for a name the table does
     /// not carry.
     pub fn without(name: &str) -> Option<Ablation> {
@@ -728,29 +755,6 @@ impl SearchConfig {
             also: None,
             config,
         })
-    }
-
-    /// The search with every shortcut off: what the exactness tests hold
-    /// the search to, and the side a shortcut is measured against.
-    pub const fn reference() -> Self {
-        Self {
-            taint: TaintPolicy::Refuse,
-            reverse_futility: false,
-            null_move: false,
-            adaptive_null_move: false,
-            delta_margin: false,
-            see_pruning: false,
-            late_move_reductions: false,
-            deep_reductions: false,
-            late_move_pruning: false,
-            quiet_futility: false,
-            late_move_count: false,
-            reduction_table: false,
-            move_memory: false,
-            aspiration: false,
-            singular_extensions: false,
-            continuation_history: false,
-        }
     }
 
     /// The word the bench prints for the taint policy, and reads back with
@@ -778,35 +782,6 @@ impl SearchConfig {
             taint,
             ..Self::default()
         })
-    }
-}
-
-impl Default for SearchConfig {
-    /// What the engine plays with: every shortcut on, the memories on, and
-    /// the table trusted behind the fifty move guard. Trusting tainted
-    /// scores beat refusing them by +48 ±23 over 308 games at 5+0.05
-    /// (286c60b); refusing paid in shallower endgame search. The guard cost
-    /// nothing a match could see and covers the one regime where a wrong
-    /// cutoff provably loses.
-    fn default() -> Self {
-        Self {
-            taint: TaintPolicy::Rule50,
-            reverse_futility: true,
-            null_move: true,
-            adaptive_null_move: true,
-            delta_margin: true,
-            see_pruning: true,
-            late_move_reductions: true,
-            deep_reductions: true,
-            late_move_pruning: true,
-            quiet_futility: true,
-            late_move_count: true,
-            reduction_table: true,
-            move_memory: true,
-            aspiration: true,
-            singular_extensions: true,
-            continuation_history: true,
-        }
     }
 }
 
@@ -849,8 +824,8 @@ mod switches {
     }
 
     /// Each row's name is the field its setter turns off, read out of the
-    /// derived `Debug`. Every other test takes the name from the table, so
-    /// a misspelt row would pass all of them.
+    /// derived `Debug`. The macro writes both from one identifier, and every
+    /// other test takes the name from the table it wrote.
     #[test]
     fn every_switch_names_the_field_its_setter_turns_off() {
         for (switch, turn_off) in SearchConfig::SWITCHES {
@@ -921,6 +896,7 @@ mod switches {
             ("null_move", "adaptive_null_move"),
             ("late_move_reductions", "deep_reductions"),
             ("late_move_reductions", "late_move_pruning"),
+            ("late_move_reductions", "losing_capture_reductions"),
             ("late_move_reductions", "reduction_table"),
         ] {
             assert_ne!(nodes(one(inner).config()), default, "{inner} did nothing");
@@ -962,10 +938,9 @@ mod switches {
 /// window under one. Exempting every open window from the reduction and
 /// the shallow rules as well was measured and lost (docs/ROADMAP.md); the
 /// shortcuts alone refuse every open window besides. Whether alpha is the
-/// root's is read by no rule. It is
-/// carried because the first move and the proof take the window turned
-/// round, so whether the child's beta is the root's is whether this
-/// node's alpha was.
+/// root's is read by no rule. It is carried because the first move and the
+/// proof take the window turned round, so whether the child's beta is the
+/// root's is whether this node's alpha was.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RootBounds {
     /// Both bounds are the root's: the root before a move raises its
@@ -1279,9 +1254,9 @@ pub struct AlphaBeta {
     limits: Limits,
     /// The node count at which the limits are looked at next.
     next_check: u64,
-    /// The flag another thread sets to stop the search, or none while
-    /// nothing may. Armed by `SearchParameters::for_iteration` as the clock
-    /// is, so a search asked directly for a depth never reads one.
+    /// The flag another thread sets to stop the search, or none where
+    /// nothing may. Only the deepening loop hands one over, so a search
+    /// asked directly for a depth never reads one.
     stop: Option<Arc<AtomicBool>>,
     /// The nodes quiescence visited, a part of `nodes`, for the bench. Never
     /// reset: the bench reads it from an engine made for the one search.
@@ -2032,7 +2007,7 @@ impl AlphaBeta {
     fn begin(&mut self, limits: Limits, stop: Option<Arc<AtomicBool>>) {
         self.limits = limits;
         self.stop = stop;
-        self.next_check = 0;
+        self.next_check = limits.first_check();
         self.nodes = 0;
         self.board.start_line();
     }
@@ -2205,6 +2180,8 @@ impl AlphaBeta {
                     }
                 }
             }
+            // as `search_child` does
+            self.transpositions.prefetch(self.board.key_after_guess(m));
             if self.board.make_move(m) {
                 // undo before an abort can propagate
                 let result = self.quiescence(-beta, -answer.alpha);
@@ -2266,8 +2243,8 @@ impl AlphaBeta {
     /// `eval_memo` is filled wherever the gates passed and an evaluation
     /// was read, fired or not, so the move loop does not evaluate twice. It
     /// arrives filled where the node's table entry held the evaluation, and
-    /// is then read rather than computed.
-    /// Alpha is read only for the open window and by the sampler.
+    /// is then read rather than computed. Alpha is read only for the open
+    /// window and by the instruments.
     // two arguments past clippy's limit: the root bounds and the evaluation
     // handed back to the loop.
     #[allow(clippy::too_many_arguments)]
@@ -2345,6 +2322,8 @@ impl AlphaBeta {
         if pass && eval >= beta {
             let reduction = null_move_reduction(self.config, depth, eval - beta);
             self.ordering.passed(self.board.line_ply);
+            // no prefetch: a pass copies the position and moves nothing, so
+            // there is little of a make for the bucket to travel under
             self.board.make_null_move();
             let result = self.child_search(
                 -beta,
@@ -2368,9 +2347,15 @@ impl AlphaBeta {
                     ))
             {
                 // a mate found through a pass is not a mate, since the pass
-                // is not a legal move, so the score is held under the window
-                // a caller reads mates in
-                let score = below_the_mate_window(value.score);
+                // is not a legal move. What it established is that the node
+                // stands at or above beta, so beta is the answer: the
+                // parent stores it and the root can report it, and beta is
+                // no mate score here, by the gate above
+                let score = if is_mate(value.score) {
+                    beta
+                } else {
+                    value.score
+                };
                 if self.sampler.is_some() {
                     self.sample(Shortcut::NullMove, depth, score, alpha, beta, eval);
                 }
@@ -2416,6 +2401,10 @@ impl AlphaBeta {
             self.ordering
                 .played(&self.board, m, self.board.line_ply, depth);
         }
+        // the child's bucket is asked for before the make, so the make and
+        // the child's entry run while it travels. After the make there is
+        // no latency left to hide (ROADMAP.md has that measurement)
+        self.transpositions.prefetch(self.board.key_after_guess(m));
         if !self.board.make_move(m) {
             return Ok(None);
         }
@@ -2440,9 +2429,12 @@ impl AlphaBeta {
                 let reduction = *reduction;
                 // the scout `forced_scout` and `ledger_event` read is staged
                 // whenever either is armed (`stage_scout`), so a scout here
-                // has neither to tell
+                // has neither to tell, or is a losing capture's, which
+                // neither reads
                 debug_assert!(
-                    reduction == 0 || (self.forced.is_none() && self.ledger.is_none()),
+                    reduction == 0
+                        || m.capture.is_some()
+                        || (self.forced.is_none() && self.ledger.is_none()),
                     "an instrument's scout was not staged"
                 );
                 match self.child_search(
@@ -2870,13 +2862,14 @@ impl AlphaBeta {
     /// What the node does with the move at hand. The shallow rules are
     /// asked first, since they are the cheaper question and reach depths
     /// the reduction does not. The reduction's gate is asked of a quiet
-    /// move alone, since a capture or a promotion is never reduced, and
-    /// only where the node admits one. A move passed over is never made, so
-    /// whether it was legal is never learned and nothing is taught about
-    /// it. The ledger's staged half travels to the scout as a parameter,
-    /// so the reduced moves inside it cannot mistake it for their own. The
-    /// first move the node searches is no late move, and the loop asks
-    /// none of this of it.
+    /// move or a losing capture alone, since no other capture and no
+    /// promotion is reduced, and only where the node admits one. `losing`
+    /// is whether the move stands in the order's losing capture band. A
+    /// move passed over is never made, so whether it was legal is never
+    /// learned and nothing is taught about it. The ledger's staged half
+    /// travels to the scout as a parameter, so the reduced moves inside it
+    /// cannot mistake it for their own. The first move the node searches is
+    /// no late move, and the loop asks none of this of it.
     #[inline(always)]
     fn late_move_decision(
         &mut self,
@@ -2884,6 +2877,7 @@ impl AlphaBeta {
         rules: &mut late_move::Rules,
         moves: &[Play],
         m: &Play,
+        losing: bool,
     ) -> Decision {
         debug_assert!(node.answer.searched > 0, "the first move is no late move");
         if rules.skips(&self.deciding(), node, m) {
@@ -2893,7 +2887,7 @@ impl AlphaBeta {
             self.record_skip(node, rules, moves, m);
             return Decision::Skip;
         }
-        if !rules.reduces(node, m) {
+        if !rules.reduces(node, m, losing) {
             return Decision::UNREDUCED;
         }
         match late_move::decide_admitted(&self.deciding(), node, rules, m) {
@@ -2913,9 +2907,8 @@ impl AlphaBeta {
 
     /// What answers a node under the root before anything is searched: the
     /// fifty move rule and repetition, or the rail. Every node here sits
-    /// below the root, so a
-    /// repetition is a draw either side can take; at the root the engine
-    /// still has to move.
+    /// below the root, so a repetition is a draw either side can take; at
+    /// the root the engine still has to move.
     ///
     /// `leaf` asks the same rules of a depth zero child out of check,
     /// written out there, so a rule added here goes there too.
@@ -3010,7 +3003,9 @@ impl AlphaBeta {
     }
 
     /// The ledger's half of a reduced scout, staged at the node, or none
-    /// when the move is not reduced or no ledger is armed.
+    /// when the move is not reduced or no ledger is armed. A losing capture
+    /// is not staged: the ledger's columns and the policies fitted on them
+    /// describe quiet moves, so neither instrument sees its scout.
     #[inline(always)]
     fn stage_scout(
         &mut self,
@@ -3020,7 +3015,8 @@ impl AlphaBeta {
         m: &Play,
         reduction: u8,
     ) -> Option<reduction::Staged> {
-        if reduction > 0 && (self.ledger.is_some() || self.forced.is_some()) {
+        if reduction > 0 && m.capture.is_none() && (self.ledger.is_some() || self.forced.is_some())
+        {
             Some(self.staged_reduction(m, node, rules, moves))
         } else {
             None
@@ -3097,6 +3093,20 @@ impl AlphaBeta {
             &mut eval,
         )? {
             return Ok(value);
+        }
+        // internal iterative reduction: with no table move the order is a
+        // guess, so the node is searched a ply shallower, and the move it
+        // stores is there for the next visit to open with. After the
+        // shortcuts, which read the depth asked for. Everything below reads
+        // the reduced depth, the stores included, so an entry claims no more
+        // than was searched. The root has its own loop and is never reduced.
+        // Asked of `pv_play` and not of `table_move`, which is none for a
+        // castle: the order still opens with it
+        if self.config.internal_iterative_reductions
+            && pv_play.is_none()
+            && depth >= ITERATIVE_REDUCTION_MIN_DEPTH
+        {
+            depth -= 1;
         }
         // what the node's stores carry into the table
         let static_eval = eval.unwrap_or(NO_EVAL);
@@ -3212,7 +3222,9 @@ impl AlphaBeta {
                 if Some(*m) == excluded {
                     continue;
                 }
-                let decision = self.late_move_decision(&node, &mut rules, moves, m);
+                // the losing captures end the list, behind the quiet run
+                let losing = i >= len - quiets.losing;
+                let decision = self.late_move_decision(&node, &mut rules, moves, m, losing);
                 if let Decision::Skip = decision {
                     continue;
                 }
@@ -3423,6 +3435,15 @@ impl AlphaBeta {
         SearchOutcome::Complete(self.result_for(play, score), bound)
     }
 
+    /// The answer when the first depth was stopped inside its first legal
+    /// move: that move, which is the last one counted at the root, with the
+    /// static evaluation for a score.
+    fn first_root_move(&mut self) -> Option<SearchResult> {
+        let (play, _) = *self.root_nodes.last()?;
+        let score = self.eval();
+        Some(self.result_for(play, score))
+    }
+
     /// Add a root move's nodes to the depth's count.
     fn count_root_nodes(&mut self, play: Play, nodes: u64) {
         match self.root_nodes.iter_mut().find(|(seen, _)| *seen == play) {
@@ -3432,8 +3453,10 @@ impl AlphaBeta {
     }
 
     /// How the depth just completed spent its nodes at the root, for the
-    /// move it chose and the move the depth before chose.
-    fn root_nodes_for(&self, chosen: Play, before: Option<Play>) -> RootNodes {
+    /// move it chose, the move the depth before chose and how many depths
+    /// that depth had kept its move for.
+    fn root_nodes_for(&self, chosen: Play, before: Option<Play>, kept: u32) -> RootNodes {
+        let changed = before.is_some_and(|before| before != chosen);
         RootNodes {
             chosen: self
                 .root_nodes
@@ -3441,7 +3464,8 @@ impl AlphaBeta {
                 .find(|(play, _)| *play == chosen)
                 .map_or(0, |(_, nodes)| *nodes),
             total: self.root_nodes.iter().map(|(_, nodes)| nodes).sum(),
-            changed: before.is_some_and(|before| before != chosen),
+            changed,
+            kept: if before == Some(chosen) { kept + 1 } else { 0 },
         }
     }
 
@@ -3581,6 +3605,15 @@ impl Engine for AlphaBeta {
                 let (limits, stop) = search_options.for_iteration(best.is_some(), total_nodes);
                 match self.search_root(depth, limits, stop, window) {
                     SearchOutcome::Aborted(deeper) => {
+                        // every `go` ends in a real move, so a first depth
+                        // stopped before it held one answers all the same.
+                        // Its evaluation is reported as a floor, as
+                        // quiescence stands pat on one. For a root in check
+                        // that is a guess and may be over the true score
+                        let deeper = match (&best, deeper) {
+                            (None, None) => self.first_root_move(),
+                            (_, deeper) => deeper,
+                        };
                         // the interrupted search's best outranks what
                         // answers now, whenever it has one. The move it
                         // hands back beat the window's alpha, and the moves
@@ -3609,8 +3642,7 @@ impl Engine for AlphaBeta {
                                 Some(result)
                             }
                             // nothing beat this search's alpha, so what
-                            // answered before it answers still. Depth one
-                            // runs without limits, so there always is one.
+                            // answered before it answers still
                             //
                             // The nodes this iteration spent are counted
                             // all the same, or a search stopped on its
@@ -3648,7 +3680,11 @@ impl Engine for AlphaBeta {
                         );
                         on_depth(depth, &result, pv, bound);
                         if bound == ScoreBound::Exact {
-                            last = Some(self.root_nodes_for(result.best_move, chosen));
+                            last = Some(self.root_nodes_for(
+                                result.best_move,
+                                chosen,
+                                last.map_or(0, |last| last.kept),
+                            ));
                             #[cfg(test)]
                             self.soft_lines.extend(last);
                             chosen = Some(result.best_move);
@@ -3718,7 +3754,8 @@ pub enum SearchOutcome {
     /// one. From one fixed depth search its score is a floor: the moves
     /// the root never reached could only raise it. From the deepening loop
     /// it is whatever answered last, which may be a completed depth's
-    /// exact score.
+    /// exact score, or the static evaluation where the first depth was
+    /// stopped inside its first move.
     Aborted(Option<SearchResult>),
 }
 

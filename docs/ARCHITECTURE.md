@@ -21,9 +21,10 @@ The board is represented using bitboards: one 64 bit integer per piece type
 and one per colour, with one bit per square. The search is alpha beta with
 iterative deepening, quiescence search and a transposition table. Evaluation
 is material plus piece square tables, tapered between middlegame and endgame,
-plus five terms counted at the leaf (piece mobility, king safety, pawn
-structure, the king attack zone and the tempo), plus an untapered
-factorization machine term over every pair of pieces.
+plus six terms counted at the leaf (piece mobility, king safety, pawn
+structure, the squares in front of a passed pawn, the king attack zone and
+the tempo), plus an untapered factorization machine term over every pair of
+pieces.
 
 ## Code map: arche-core
 
@@ -74,13 +75,16 @@ factorization machine term over every pair of pieces.
   properly), reverse futility pruning (answer a node from its evaluation
   when that is already far above what the opponent can accept), null move
   pruning (answer it from a reduced search of the position left by passing
-  the move), the check extension and the singular extension (search a deep
-  node's table move a ply deeper when a half depth search with that move
-  excluded shows nothing else comes close).
+  the move), internal iterative reduction (search a node the table has no
+  move for a ply shallower), the check extension and the singular extension
+  (search a deep node's table move a ply deeper when a half depth search
+  with that move excluded shows nothing else comes close).
 - **late_move.rs**: What a node does with a quiet move its ordering put
   late. The late move reduction scouts such a move shallower, by plies read
   off a table by the node's depth and the move's index, and trusts the
-  answer when it comes back low. The scout runs a ply deeper still once the
+  answer when it comes back low. A capture the swap prices as losing is
+  scouted the same way, by the table's amount alone. The scout of a quiet
+  runs a ply deeper still once the
   move's index passes a floor that rises with the node's depth. From depth
   four a move is not searched at all when the static evaluation stands a
   margin under beta that grows with depth. At depths one to three, below
@@ -104,9 +108,13 @@ factorization machine term over every pair of pieces.
   size.
 - **limits.rs**: When to stop searching. A clock, a node budget, a soft
   line past which no new depth begins, set from how much of the last
-  depth's nodes went to the chosen move, and a stop flag shared with the
-  interface thread. The flag is read in the same place as the clock,
-  roughly every three thousand nodes.
+  depth's nodes went to the chosen move and how many depths have kept
+  that move, and a stop flag shared with the interface thread. On a game
+  clock the soft line is a part of the move's share, and a depth already
+  begun may run on past the share to a harder limit. The flag is read in
+  the same place as the clock, roughly every three thousand nodes. In the
+  first depth neither is read for twenty thousand nodes, so an ordinary
+  first depth always finishes.
 - **value.rs**: A score plus a taint bit recording whether it depended on
   a repetition or fifty move draw somewhere down its line. Such a score is
   only true of the path that produced it, which the table needs to know.
@@ -119,10 +127,13 @@ factorization machine term over every pair of pieces.
   bytes, four to a cache line, replaced by age and depth; the four keys'
   slices sit side by side at the head of the line, so one compare reads
   them all. A hit can answer a node outright or just say which move to try
-  first. Tainted scores are by default trusted anyway, except close to the
-  fifty move horizon where every cutoff is refused; ROADMAP.md has the
-  match that chose that, and the reference search keeps the refusal.
-  Outside its signature audit the table counts nothing; ghi.rs does.
+  first. Before the search makes a move it asks the cache for the child's
+  bucket, under the board's guess at the child's key, so the line arrives
+  while the move is made. Tainted scores are by default trusted anyway,
+  except close to the fifty move horizon where every cutoff is refused;
+  ROADMAP.md has the match that chose that, and the reference search keeps
+  the refusal. Outside its signature audit the table counts nothing;
+  ghi.rs does.
 - **ghi.rs**: What the search counts of its use of the table, draw taint
   included. The searcher owns the counts, so they survive a new table. The
   bench prints them.
@@ -148,9 +159,10 @@ factorization machine term over every pair of pieces.
     repository; the `machine-test` feature swaps in a seeded rank 8 table so
     the tests check the term on a table no fit chose.
   - **cache.rs**: The direct mapped cache the remembered terms are kept in,
-    holding a score under the whole of its key. The searcher has two: one
+    holding a value under the whole of its key. The searcher has three: one
     under the shelter's key holding the shelter and the pawn structure
-    added, and one under the pawn key holding the pawn structure alone.
+    added, and two under the pawn key, holding the pawn structure alone and
+    the set of passed pawns.
   - **mobility.rs**: How many squares each side's pieces cover. Read at every
     leaf and not remembered, since a piece that moves changes what every
     slider looking through its square sees.
@@ -165,6 +177,10 @@ factorization machine term over every pair of pieces.
     table of its own under the pawn key alone, which is asked only when the
     shelter's entry misses: it reads neither king, so a king move that
     misses the shelter's entry still finds it there.
+  - **passer_squares.rs**: What stands around a passed pawn from the fourth
+    rank on: how far each king is from its stop and queening squares, and
+    whether the way is taken, attacked or clear. It reads the pieces, so it
+    is scored at every leaf. Which pawns are passed is remembered.
   - **king_attack.rs**: How many squares of the enemy king's ring each side's
     knights, bishops, rooks and queens attack, off the same attack sets
     mobility walks but with nothing taken out of them. Read at every leaf and
@@ -248,9 +264,7 @@ factorization machine term over every pair of pieces.
 
 Most of `scripts/` is measurement plumbing, described in DEVELOPMENT.md
 where each measurement is, or in the script's own header where it is not.
-`fit_attention.py` fits a logistic attention model to a `reductions` ledger,
-the model the late move pruning read before it moved to a margin. The four
-below are the offline half of the evaluation tuner, described in
+The four below are the offline half of the evaluation tuner, described in
 [INSTRUMENTS.md](INSTRUMENTS.md), and each carries its reasoning in its
 docstring:
 

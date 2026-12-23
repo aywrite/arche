@@ -12,12 +12,9 @@ worth doing.
 
 - the rest of the late move reductions. How far a late quiet is scouted back is read
   off a table by the node's depth and the move's index, which took +19 ±11 over 2,000
-  games at 10+0.1. Reducing the losing captures and reading the history table for the
-  eligibility are what remain, each measured on its own
-- draw knowledge in the evaluation. The material signatures that cannot mate
-  read zero. What remains is a scale factor on the endgame half for the near
-  drawn endings that rule does not catch: opposite coloured bishops with pawns,
-  and a pawnless minor piece advantage, neither of which the signatures reach
+  games at 10+0.1, and the losing captures are scouted by the same table, which took
+  +13 ±8 over 3,500. Reading the history table for which moves are reduced, rather
+  than for how far (measured and rejected below), is what remains
 - the rest of evaluation: the rest of king safety, the rest of pawn structure, and special
   cases such as the bishop pair and open files. Mobility has been fitted three times. The
   first fit read 1,812 games and rounded six of the eight weights to zero; the second read
@@ -54,6 +51,11 @@ worth doing.
   5d34488 against ec3d213, on a search older than the one it landed on, so 8027c08 carries
   no trailer. A held-out loss cannot choose between two fits of one term: it favoured the
   first mobility fit while covering zero, and the games ranked the two
+- draw knowledge in the evaluation. The material signatures that cannot mate
+  read zero. A scale factor on the endgame half for opposite coloured bishops with
+  pawns and for a pawnless minor piece advantage was played and did not resolve
+  (under Measured and rejected). Another attempt has to read something the material
+  signature does not, such as where the pawns stand
 - the rest of the uci protocol
   - the only options advertised are `Hash`, the `Clear Hash` button, a `Threads` fixed at
     one, `Move Overhead` and `Debug Log File`, so everything else an interface might set,
@@ -149,26 +151,27 @@ worth doing.
   whose king or rook is not standing on its square is dropped, and so is a square that is not
   on the rank a double push crosses, is occupied, has no pawn placed to take there, or has no
   enemy pawn behind it
-- nothing validates the twenty `unsafe` operations, thirteen in `board.rs`, four in
-  `transposition.rs` (the `madvise`, the bucket's SSE load and the two unchecked bucket
-  reads), and three blocks of SSE code in `ordering.rs`. `unsafe_op_in_unsafe_fn` is denied
-  in `arche-core/Cargo.toml`, so every one of them sits in a block carrying a `SAFETY`
-  note, and the `arche` crate forbids unsafe outright. That is the half a compiler can
-  check. The other half is Miri, which needs nightly. Each of the generator's six sites,
+- nothing validates the twenty one `unsafe` operations, thirteen in `board.rs`, five in
+  `transposition.rs` (the `madvise`, the bucket's SSE load, the two unchecked bucket reads
+  and the prefetch), and three blocks of SSE code in `ordering.rs`. `unsafe_op_in_unsafe_fn`
+  is denied in `arche-core/Cargo.toml`, so every one of them sits in a block carrying a
+  `SAFETY` note, and the `arche` crate forbids unsafe outright. That is the half a compiler
+  can check. The other half is Miri, which needs nightly. Each of the generator's six sites,
   and the static exchange gain array's `assume_init`, are ones where a slip is undefined
   behaviour rather than a wrong answer: the captures written through a cursor into the move
-  list before `set_len`, and the quiet moves written unchecked into a buffer that holds
-  only because no side has more than 63 pieces besides its king, of at most 27 quiet moves
-  each. So are the position stack's four: reading a slot, shared and mutable, that no parse
-  or make has written (a detached board cannot take a move back past the one slot it
-  writes); the copy of one slot into another, whose indices must fall inside the stack; and
-  the detached board, which writes one slot of an uninitialised board. The ordering's SSE
-  blocks are too: a load or a store past the keys, the moves or the history table reads or
-  writes memory the array does not own, and so is the table's: an index past the length
-  reads past its end, and the aligned load faults on an address that is not aligned. A slip
-  in the `madvise` is a refused call or a huge page flag on memory the table does not own,
-  not undefined behaviour. The exposure is carried knowingly until a scheduled Miri run
-  reports on it
+  list before `set_len`, and the quiet moves written unchecked into a buffer that holds only
+  because no side has more than 63 pieces besides its king, of at most 27 quiet moves each.
+  So are the position stack's four: reading a slot, shared and mutable, that no parse or
+  make has written (a detached board cannot take a move back past the one slot it writes);
+  the copy of one slot into another, whose indices must fall inside the stack; and the
+  detached board, which writes one slot of an uninitialised board. The ordering's SSE blocks
+  are too: a load or a store past the keys, the moves or the history table reads or writes
+  memory the array does not own, and so is the table's: an index past the length reads past
+  its end, and the aligned load faults on an address that is not aligned. A slip in the
+  `madvise` is a refused call or a huge page flag on memory the table does not own, not
+  undefined behaviour, and a slip in the prefetch fetches the wrong line, since the
+  instruction faults on no address. The exposure is carried knowingly until a scheduled Miri
+  run reports on it
 - a bench tree size measured before mate distance pruning cannot be read against one
   measured after it. `bratko kopec 1` and `wac 4` are both forced mates, proved at depth
   five, and without the pruning every iteration after that proved them again over a tree
@@ -177,7 +180,7 @@ worth doing.
   percentage of those two and little else. An entry below that gives a figure over
   sixteen positions is already clear of them; one that says "the bench tree" is not. At
   the depth of eleven the same change bought, the suite's total is the latest `Bench:`
-  trailer. Since b61acfa its largest position, perft 4, is about a quarter of it
+  trailer. At b61acfa its largest position, perft 4, is about a quarter of it
   (2,627,910 of 9,939,754, 26.4%) and the next, kiwipete, 14.5%
 - mate distance pruning landed without a strength result that settled. Two runs played
   3,500 games at 10+0.1 against `464d3cc`. The first was an sprt of [0, 10] and failed at
@@ -233,8 +236,9 @@ of these again without saying what is different this time.
   5+0.05 (sprt [0, 10] failed, PR #107): an eval this simple is better off
   taking every draw the history makes available than re-fighting positions it
   half-understands, and the stricter rule spends depth keeping alive games it
-  then loses. Tapered evaluation has since landed and this was not re-measured
-  against it; worth re-asking once king safety lands too.
+  then loses. Tapered evaluation and king safety have since landed, and the
+  repetition test now stops at the last null move (9e649ca). The rule was not
+  re-measured against any of them, so it is worth re-asking.
 - A correction history: a table of the running error between the static
   evaluation and the search results that followed it, keyed by the pawn
   structure, nudging the evaluation the two shortcut gates read. Two SPRT runs
@@ -253,6 +257,13 @@ of these again without saying what is different this time.
   held-out positions before any games, and measures correcting the leaf and
   correcting the gates separately before together. The pawn key the arm was
   built on landed on its own.
+
+  That re-ask was run in November 2026 on another key: a table of 64 entries a side, by the
+  size of the pair term's accumulator, kept through a game. The gates were closed offline.
+  The clamp and margin chosen on the games suite (64 centipawns, 125 a ply) crossed beta 432
+  times at depth one on the tactical suite, against 365 for the raw evaluation. Correcting
+  only what quiet futility and late move pruning read lost -14 ±15 over 1,000 games at
+  10+0.1 against f6f27ff (sprt [0, 10] failed at LLR -3.13).
 - Correcting the evaluation reverse futility reads by a table entry's score and
   bound (a stored floor above the evaluation raised it before the margin was
   measured). Inconclusive at the game cap, +6 ±11 over 1,980 games at 5+0.05
@@ -447,7 +458,12 @@ of these again without saying what is different this time.
   recursive call and the child probes the table almost first, so there is no
   latency to hide and all that is added is an index multiply on every made
   move. Inside `make_move`, after the key is finalised, is the only placement
-  that could pay, and it needs the key folded up front first.
+  that could pay, and it needs the key folded up front first. A third
+  placement landed later: before the make, under a guess at the child's key
+  read off the squares, which is wrong for the few moves that change more
+  than their two squares. The whole make and the child's entry then run while
+  the bucket travels, and the bench read +9.1% over forty rounds of shuffled
+  layouts at its 16MB table, and +6.3% over fifteen at 256MB.
 - Picking the next best move on demand inside the tree instead of sorting the
   whole list, so a node that cuts off early never orders the moves it never
   reaches. Node counts identical, 8.6% slower in nps between medians over five
@@ -575,7 +591,8 @@ of these again without saying what is different this time.
   tune/soft-bound-65), so the ratio says the old reasoning is stale and not that the line is
   in the wrong place. Both arms moved a flat line. Since 621ecab the line moves between 30%
   and 60% with the chosen move's share of the root's nodes, goes to 65% when the move
-  changes, and stays at 45% only where the root says nothing, so neither test resumes onto it; their pairs (65%: 77,236,380,242,65) are
+  changes, and stays at 45% only where the root says nothing (a move kept one or two depths
+  holds it to at least 55% and 50%, and one kept six or more to at most 42%), so neither test resumes onto it; their pairs (65%: 77,236,380,242,65) are
   against a baseline that no longer exists. The twentieth horizon was measured with the flat
   45% in place; the horizon now falls from 20 to 10 by move 60.
 - Declining the reverse futility cuts the pair term marks as riskiest. On 4.0 million fresh
@@ -596,6 +613,11 @@ of these again without saying what is different this time.
   [0, 10] unresolved at the cap, LLR -0.55). A probe at half and double, 1,000 games a
   point with no sprt, read 100 at -14.3 ±17 (95% -31 to +2) and 400 at -2.4 ±15, which does
   not locate the unit's best value. Both constants stay where they were.
+- Reducing less under the null move. At 300,000 nodes a move, 300 pairs each against
+  f424675, a depth divisor of 8 in place of 6 read -17 ±23 and a cap of 2 plies in place of
+  3 on what the evaluation adds read -12 ±20. The other way, a divisor of 4 read +7 ±21 at
+  those nodes and then -0 ±8 over 4,000 games at 10+0.1 against 7256449 (sprt [0, 10]
+  failed at LLR -3.48).
 - SEE pruning in the main search at depths one to three. A quiet losing more than
   50 × depth² on its square went unsearched: -3 ±10 over 2,500 games at 10+0.1 (sprt
   [0, 10] failed at LLR -3.28). Built as first specified it grew the bench tree 15.2%,
@@ -614,6 +636,14 @@ of these again without saying what is different this time.
   fail low open, and 2.56% of the candidate's moves ran past their share. The registration
   said before play that 3,000 games could not resolve +10, so this is unresolved rather than
   rejected.
+- Raising the soft line after a depth whose score fell with the move kept: to at least 65% of
+  the share for a fall of 10 centipawns and to the whole share for 25, with the share taken
+  at 79% in place of 81% so both sides' clocks end level. -3 ±8 over 2,500 games at 10+0.1
+  against 8e088cd (sprt [0, 10] failed at LLR -4.53), at level time.
+- Trying the root moves behind the first in the order of the nodes the depth before spent
+  under each. +2 ±6 over 6,000 games at 10+0.1 against b0600cb (sprt [0, 5] unresolved at the
+  cap, LLR -0.29). The bench tree was 6.2% smaller, and the games neither show that as
+  strength nor rule it out.
 - Halving the history table at each `go` instead of clearing it, the killers still cleared.
   +1 ±9 over 3,000 games at 10+0.1 (sprt [0, 10] unresolved at the cap, LLR -1.85), under
   the +3 the registration named as falsifying it. Time, nodes and rate were level with the
@@ -634,19 +664,22 @@ of these again without saying what is different this time.
   estimate, and the model stayed. A margin on the evaluation under beta later
   replaced it: matched to the model's coverage, it read +2 ±9 over 3,000 games
   (sprt [-10, 0] passed).
-- Replacing the pair term's table with one the held out loss prefers. Two tables that read
+- Replacing the pair term's table with one the held out loss prefers. Three tables that read
   level or better on that loss lost their matches. Fitted at a factor ridge of 3e-8, the rank
   sixteen term widens from 36 to 125 centipawns and gains 0.001962 of cross validated loss
   over the table then shipped, at 13.3 pair standard errors. It lost -80 ±26 over 500 games
   at 10+0.1 (sprt [0, 10] failed at LLR -4.52), and -112 ±26 with the reverse futility
   margin at 175 (LLR -5.53), both at level node rates. The 3e-7 table between them (57
-  centipawns) passed and is the one shipped. A rank eight table with five named features
+  centipawns) passed at +10 ±7 and is the one shipped. The 1e-7 table on the far side of it
+  (91 centipawns) lost -46 ±7 over 6,000 games at 10+0.1 against 9d71072, a fixed sample at
+  0.977 times its rate, so play turns down somewhere between 36 and 91 centipawns while the
+  held out loss is still falling. A rank eight table with five named features
   (phalanx, supported and connected pawns, rooks on open and half open files), refitted at
   3e-7, matched the shipped table's held out loss (+0.000012, 0.3 pair standard errors) and
   then failed non-regression: -21 ±14 over 1,500 games at 10+0.1 (sprt [-10, 0] failed at
   LLR -3.27) at 0.997 times master's rate. The rank eight control without the names was not
-  played, so the loss is not divided between the narrower table and the names. For neither
-  table did a level or better held out loss predict play.
+  played, so the loss is not divided between the narrower table and the names. For none of
+  the three that lost did a level or better held out loss predict play.
 - Lowering the transposition table's age weight in endgames, from eight plies a search at
   full material down to an endgame weight with only kings and pawns left. A screen at two
   million nodes a move over 53,658 positions from games that reach ply 100 found the lower
@@ -737,3 +770,45 @@ of these again without saying what is different this time.
   quiescence did not read it. +1 ±6 over 6,000 games at 10+0.1 against b0600cb (sprt
   [0, 5] unresolved at the cap, LLR -0.86), at 0.975 to 0.995 times master's nodes a
   second. The bench rose 7.1% and the tactical count went from 231 to 232.
+- Asking a full width child's table entry before the move is made, and skipping the make
+  where the probe cuts: a first step towards a child kept as its parent and a move until
+  something needs the position. The parent works out the child's key, fifty move count and
+  legality (`Position::peek`, which declines king moves, castling, en passant, promotions
+  and a parent in check) and asks what `alpha_beta` asks before its probe, the node
+  bookkeeping included, so the node counts are identical. Asked at every full width child
+  that is not a leaf, 3.07% more instructions over the bench and 3.52% over the games
+  suite; at the reduced scouts alone, which cut most often (25% of them, 59% at a pv
+  node), 0.78% and 0.69% more. The make it saves is about 282 instructions on the games
+  suite and 401k of the 3.4M children the first of those asked at cut, so an attempt has
+  to cost under about 30 instructions, and the peek alone costs about 78. Handing the
+  probe's answer down to a child that is made would save about 0.1%. The wider idea has
+  the same problem: counted at 961aaf2, 11.7% of the children made on the bench and 18.9%
+  on the games suite end without evaluating or generating a move, and the rest need the
+  board. The prefetch in 8b879a8 guesses the same key before the make and only fetches the
+  bucket with it, so it needs no peek and gains because the make runs while the bucket
+  travels. Branch `search/table-first` holds the code.
+- A full key evaluation cache, which would let a child that only stands pat be answered
+  from its key. It is exact, and at 2^16 entries it answers 17% of those children on the
+  bench and 30% on the games suite (27% and 32% at 2^22). It saves 0.9% of the
+  instructions on the bench and 2.0% on the games suite while L1 data misses rise by 17%
+  and 11%; at 2^18 entries the saving is 1.4% and 0.8%, with misses up 17% and 15%.
+  Measured at 961aaf2 under cachegrind and not timed, since the box could not resolve the
+  rate to better than ±13%.
+- Settling legality and check on the parent, from a pin mask for the mover's king and
+  `check_info` for the other king, so that the make only moves pieces. Not built: the
+  arithmetic is against it. Check and legality are about 51 of the make's 282
+  instructions on the games suite, mostly mask tests the parent's masks would replace with
+  other mask tests, so a make would save perhaps 35. `check_info` costs about 71 under
+  callgrind and is asked today at 462k nodes, where the late move rules want it; this
+  needs it and a pin mask of about the same cost at the 2.9M nodes that make a move, about
+  140 instructions each against 2.3 makes a node, or roughly 240M saved for 370M spent.
+- Taking the branches out of the make: picking a side's board, the pawn key and the
+  king's square by mask and select rather than by a test of the colour or the piece.
+  Under cachegrind's branch simulation at 961aaf2 the make mispredicts about three
+  branches a move (20.5M on the bench, 17% of the run's), on the piece moved, a capture,
+  a pawn and the lines through the king, each wrong 13% to 31% of the time. Five of them
+  written without branches took 3.0M of those mispredicts out and put 2.8% on the
+  bench's instructions, 231M of it in the make. Holding the two colour boards in an array
+  indexed by colour instead is 0.6% fewer instructions and leaves the mispredicts where
+  they were; it is on `scratch/branchless-make`, untimed. The branches that remain test
+  what the move is, and a mask costs more than guessing it.

@@ -219,10 +219,11 @@ alpha on a move the scout wrote off. Anything else is `harmless`.
 
 Each row is `depth window index searched generated history history_max killer
 tt eval_beta alpha_gap alpha scout cost reference label reduction fen`. `depth`
-is the reducing node's, its check extension included. `index`, `searched`,
+is the reducing node's, its check extension and its internal iterative
+reduction included. `index`, `searched`,
 `generated`, `history`, `history_max` and `tt` are the census's columns, read
-at the decision; `history_max` is read once at the node's first gated or staged
-move and held, as the gate holds it. `killer` says whether the move stood in a
+at the decision; `history_max` is read once, at the first move of the node the
+ledger records, and held. `killer` says whether the move stood in a
 killer slot. `eval_beta` and `alpha_gap` are the node's static evaluation
 against its two bounds, computed at record time for kept events alone. `alpha`
 is the bound the scout was asked about, `scout` is `low`, `high` or `skipped`,
@@ -254,11 +255,12 @@ do not pool them. Which way the extra ply biases the depth one rate has not
 been measured.
 
 The sampling is the census's. Only a late quiet at a node deep enough to reduce
-offers a scout, so the stream is sparser than the census's, and every fail low
-kept costs a reference search in the replay. The attention model the skip once
-read was fitted on positions from our own games, one ledger a root, split by
-opening pair, so a threshold chosen off these rows is read back on the other
-half of the pairs rather than on the rows it was chosen on.
+offers a scout (a reduced losing capture is not recorded), so the stream is
+sparser than the census's, and every fail low kept costs a reference search in
+the replay. The attention model the skip once read was fitted on positions from
+our own games, one ledger a root, split by opening pair, so a threshold chosen
+off these rows is read back on the other half of the pairs rather than on the
+rows it was chosen on.
 
 The run ends with a line per depth: the scouts (skipped rows are counted apart,
 so the fail low share keeps its denominator), the skipped count, the fail low
@@ -287,8 +289,8 @@ record under one lane, so a key one side holds and the other does not is a
 fact about the trees rather than the buffers.
 
 `off` names a switch from `SearchConfig::SWITCHES` in `engine.rs`, and a run
-naming anything else is refused and told what a switch may be. A field the
-table leaves out fails `turning_every_switch_off_gives_the_reference`.
+naming anything else is refused and told what a switch may be. The table and
+the fields are written from one list, so a new switch is in it already.
 `taint` is not among them: it is a policy with four values, and `residuals` takes it.
 
 `off` may name two switches joined by a comma, `off
@@ -298,8 +300,9 @@ multiply, as rules on unrelated parts of the tree would, or whether the pair
 frees more or less than that. A keyword given twice is refused, so a pair is
 one word; the same switch twice and a third switch are refused too. Where one
 switch of a pair is only ever asked under the other (`adaptive_null_move` under
-`null_move`; `deep_reductions`, `late_move_pruning` and `reduction_table`
-under `late_move_reductions`), the pair searches as many nodes as the outer
+`null_move`; `deep_reductions`, `late_move_pruning`,
+`losing_capture_reductions` and `reduction_table` under
+`late_move_reductions`), the pair searches as many nodes as the outer
 single, position by position, which a test holds.
 
 **`off` absent means both sides are the default**, which the header says as
@@ -325,6 +328,14 @@ number, so the two sides at one key can carry different ones. The events are
 offered where the census offers them, so quiescence and the root are out of
 scope here too.
 
+The depth in the key is the one the node was searched to. A node internal
+iterative reduction took a ply off on one side alone is therefore two rows,
+an `only_off` at one depth and an `only_on` a ply lower, and no effort need
+have moved between them. With `off internal_iterative_reductions` that is most
+of the `only_` rows from depth four up, so read that run by its position lines
+and totals. Any other switch can show a few, since which nodes are reduced
+depends on what each side's table holds.
+
 The run ends with a line per depth and a line per position. **The depth line's
 `nodes on` and `nodes off` are exact and not sampled**: every offered event is
 counted on each side, so they read the same at any `every`, and the sampled rows
@@ -339,13 +350,14 @@ against each other and never against the bench.
 
 `budget <n>` holds both sides to a node count as well as to the depth, and
 they stop at whichever comes first. A side the budget binds spends exactly it
-(except below the cost of depth one, which always runs to its end), so the
+(except that depth one gets twenty thousand nodes whatever the budget), so the
 speed channel is held out and the position line reports the depth each
 side finished (`reached`) and the move each chose (`best`). An iteration the
 budget cut short still answers with a move that beat its alpha, so `best` is
 what that side would play while its score is a floor rather than a value. That
 is an offline reading of what a node budget buys, at the cost of two searches
-rather than a match.
+rather than a match. A depth one the budget stops inside its first move answers
+with that move and its static evaluation, and `reached` is then zero.
 
 Two guards sit on the join. **The trim**: a reservoir keeps the smallest keys
 it is offered, so if one side overflows and the other does not, a key kept on
@@ -397,7 +409,7 @@ decision with that one decision inverted. Four kinds can be inverted:
 | `reverse_futility` | the margin answered the node | the node does not answer from the margin, and the null move then gets its turn |
 | `null_move` | the pass cleared beta | the node goes on to its moves |
 | `skip` | a late quiet was passed over, by the margin at depth four and up or by a shallow rule below | the move is searched unreduced |
-| `trusted_scout` | a reduced scout came back at or below alpha | the move goes on to the probe and the proof, as if the scout had failed high |
+| `trusted_scout` | a reduced scout of a late quiet came back at or below alpha (a losing capture's scout is not offered) | the move goes on to the probe and the proof, as if the scout had failed high |
 
 `kinds` narrows the sampling to the kinds named, and `from` to decisions at
 that depth and deeper. Shallow decisions are most of them, so a run after
@@ -450,12 +462,12 @@ met, rows whose root move changed) and a line per root with what the default
 answered there and the root's id last.
 
 Every kept decision costs a search of its root, so the default rate is one
-decision in 100,000. On the bench that inverts 22 decisions at depth nine and
-moves no root, and 144 at depth eleven, moving two, which is too few to read a
-rate from. A reading at depth nine asks for something nearer `every 300`. What
-a changed move cost is not here: a row whose root move did not change lost
-nothing to the decision, and one whose move did change needs its two moves
-valued by a deeper search, offline.
+decision in 100,000. On the bench that inverts a few dozen decisions at depth
+nine and something over a hundred at depth eleven, and moves a root or two at
+most, which is too few to read a rate from. A reading at depth nine asks for
+something nearer `every 300`. What a changed move cost is not here: a row whose
+root move did not change lost nothing to the decision, and one whose move did
+change needs its two moves valued by a deeper search, offline.
 
 ## What a position's evaluation is made of
 
@@ -830,12 +842,12 @@ the counts fall as the width rises. The narrow figures are counted and never
 acted on: a search running one of these widths would have stopped its scan at
 the first entry it accepted, which is a different tree.
 
-Read the narrow line off a small table. An entry is sixteen bytes, so a
-megabyte holds sixty five thousand, and the bench's default sixteen megabytes a
-million. The larger positions store more entries than a one megabyte table has
-slots, so it fills and its comparisons run past ten million. The default table
-fills on no position: the largest store is kiwipete's 402,233, and the audited
-default bench reads 30 sixteen bit accepts against 18.367 expected. The command
+Read the narrow line off a small table. An entry is sixteen bytes, so a megabyte
+holds sixty five thousand, and the bench's default sixteen megabytes a million.
+The larger positions store more entries than a one megabyte table has slots, so
+it fills and its comparisons run past ten million. The default table fills on no
+position. At 6d6cae4 the largest store was perft 4's 839,627, and the audited
+default bench read 44 sixteen bit accepts against 62.249 expected. The command
 does not sweep sizes itself.
 
 The audit costs eight bytes an entry, half the table's own size again, and

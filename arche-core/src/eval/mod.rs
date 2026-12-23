@@ -23,9 +23,10 @@ mod tempo;
 
 use cache::Cache;
 
+use crate::bitboard::squares;
 #[cfg(test)]
 use crate::board::Board;
-use crate::board::{Position, king_attacks, knight_attacks, pawn_attacks, pop_lsb};
+use crate::board::{Position, king_attacks, knight_attacks, pawn_attacks};
 use crate::magic::MAGIC;
 use crate::misc::{Color, Piece, Score};
 use crate::psqt::{PieceSquareTables, eg_value, mg_value};
@@ -371,30 +372,22 @@ fn attack_score<const KINDS: u8, const RING: bool>(board: &Position, color: Colo
     };
     let walked = |index: usize| mobility::counted(KINDS, index) || RING;
     if walked(0) {
-        let mut knights = board.knights() & ours;
-        while knights != 0 {
-            let from = pop_lsb(&mut knights);
+        for from in squares(board.knights() & ours) {
             read(0, knight_attacks(from));
         }
     }
     if walked(1) {
-        let mut bishops = board.bishops() & ours;
-        while bishops != 0 {
-            let from = pop_lsb(&mut bishops);
+        for from in squares(board.bishops() & ours) {
             read(1, magic.get_diagonal_move(from, occupied));
         }
     }
     if walked(2) {
-        let mut rooks = board.rooks() & ours;
-        while rooks != 0 {
-            let from = pop_lsb(&mut rooks);
+        for from in squares(board.rooks() & ours) {
             read(2, magic.get_straight_move(from, occupied));
         }
     }
     if walked(3) {
-        let mut queens = board.queens() & ours;
-        while queens != 0 {
-            let from = pop_lsb(&mut queens);
+        for from in squares(board.queens() & ours) {
             read(
                 3,
                 magic.get_straight_move(from, occupied) | magic.get_diagonal_move(from, occupied),
@@ -546,16 +539,9 @@ impl Accumulator {
 
 /// Every piece on the board as the square, the piece and its colour.
 fn pieces_of(board: &Position) -> impl Iterator<Item = (u8, Piece, Color)> + '_ {
-    let mut occupied = board.occupied();
-    std::iter::from_fn(move || {
-        while occupied != 0 {
-            let index = occupied.trailing_zeros() as u8;
-            occupied &= occupied - 1;
-            if let Some((piece, color)) = board.get_piece_and_color_index(index) {
-                return Some((index, piece, color));
-            }
-        }
-        None
+    squares(board.occupied()).filter_map(|index| {
+        let (piece, color) = board.get_piece_and_color_index(index)?;
+        Some((index, piece, color))
     })
 }
 
@@ -714,8 +700,8 @@ mod evaluate {
     }
 
     /// Material that cannot mate scores zero from either side, through both
-    /// entry points, since the search reads the cached one and the tuner, the
-    /// model gate and the instruments read the other. The figures in the
+    /// entry points, since the search reads the cached one and the tuner and
+    /// the instruments read the other. The figures in the
     /// comments are what the evaluation returned before the rule; the search
     /// played every one of them as a win.
     #[test]

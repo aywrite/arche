@@ -14,8 +14,11 @@ base=${1:?usage: verify_bench.sh <base> <head>}
 head=${2:?usage: verify_bench.sh <base> <head>}
 bin="${CARGO_TARGET_DIR:-target}/at/arche"
 
+# assigned before the loop, since a command that fails inside a for's list
+# does not stop the script and the walk would pass over no commits
+shas=$(git rev-list --reverse "${base}..${head}")
 failed=0
-for sha in $(git rev-list --reverse "${base}..${head}"); do
+for sha in $shas; do
     subject=$(git log -1 --format=%s "$sha")
     # the last non-blank value: git prints a blank line after the values
     stated=$(git log -1 --format='%(trailers:key=Bench,valueonly)' "$sha" | awk 'NF { value = $0 } END { print value }')

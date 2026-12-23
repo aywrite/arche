@@ -10,6 +10,7 @@
 //! built on.
 
 use super::weigh;
+use crate::bitboard::squares;
 #[cfg(test)]
 use crate::board::Board;
 use crate::board::Position;
@@ -27,65 +28,18 @@ const PASSED_RANKS: usize = 6;
 /// relative rank, then the isolated pawns, then the doubled ones.
 pub(crate) const COUNTS: usize = PASSED_RANKS + 2;
 
-/// A pawn's own file and the files beside it, as a bit per file: two at the
-/// edges, not three. The shelter's `king_files` steps the middle file in at
-/// the edges so that a king always names three; a pawn must not, because a
-/// white pawn on a4 is passed while black has no pawn on the a or b file, and
-/// a black pawn on the c file has nothing to say about it.
-const fn pawn_files(square: u8) -> u8 {
-    let own = 1u8 << (square % 8);
-    // a shift off either end of the byte drops the bit, which is the edge case
-    own | (own << 1) | (own >> 1)
-}
-
-/// The squares on `files` on every rank strictly ahead of `square`, ahead
-/// meaning the direction `forward` pushes.
-const fn span_ahead(square: u8, forward: i8, files: u8) -> u64 {
-    let mut mask = 0;
-    let mut rank = (square / 8) as i8 + forward;
-    while rank >= 0 && rank < 8 {
-        mask |= (files as u64) << (rank * 8);
-        rank += forward;
+/// The squares ahead of a pawn on its own file, ahead meaning the way its
+/// colour pushes, by `Color`'s discriminant and then the square.
+static FILE_AHEAD: [[u64; 64]; 2] = {
+    let mut ahead = [[0; 64]; 2];
+    let mut square = 0;
+    while square < 64 {
+        ahead[Color::White as usize][square] = ahead_of(1 << square, Color::White);
+        ahead[Color::Black as usize][square] = ahead_of(1 << square, Color::Black);
+        square += 1;
     }
-    mask
-}
-
-/// What stands in a pawn's way. `front_span` is the pawn's file and the two
-/// beside it on every rank ahead of it: a pawn of ours is passed when no pawn
-/// of theirs stands anywhere in it. `file_ahead` is the same span on the
-/// pawn's own file alone, and answers whether a pawn of ours is already in
-/// front of this one. A table of its own costs half a kilobyte and saves the
-/// leaf a mask.
-///
-/// Indexed by `Color`'s discriminant and then the square: a white pawn is read
-/// up the board and a black one down it.
-struct Masks {
-    front_span: [[u64; 64]; 2],
-    file_ahead: [[u64; 64]; 2],
-}
-
-impl Masks {
-    const fn new() -> Self {
-        let mut masks = Masks {
-            front_span: [[0; 64]; 2],
-            file_ahead: [[0; 64]; 2],
-        };
-        let mut square = 0u8;
-        while square < 64 {
-            let i = square as usize;
-            let own = 1u8 << (square % 8);
-            let beside = pawn_files(square);
-            masks.front_span[Color::White as usize][i] = span_ahead(square, 1, beside);
-            masks.front_span[Color::Black as usize][i] = span_ahead(square, -1, beside);
-            masks.file_ahead[Color::White as usize][i] = span_ahead(square, 1, own);
-            masks.file_ahead[Color::Black as usize][i] = span_ahead(square, -1, own);
-            square += 1;
-        }
-        masks
-    }
-}
-
-static MASKS: Masks = Masks::new();
+    ahead
+};
 
 /// A set of files put back on the board, every square on every file the byte
 /// names: what [`files_of`] undoes. One multiply by the a file lands a copy of
@@ -166,13 +120,10 @@ pub(crate) fn weight(index: usize) -> i32 {
 
 /// What this side's pawns stand as, in the eight counts [`COUNTS`] names.
 ///
-/// A pawn of ours is passed when no pawn of theirs stands on its file or
-/// either file beside it on any rank ahead of it, and no pawn of ours stands
-/// ahead of it on its own file. The second clause leaves the rear of a
-/// doubled pair out. The square in front of the pawn is not read, so a passer
-/// a knight has blockaded is counted as a passer: the stop square reads the
-/// pieces, and a term that reads the pieces cannot sit behind a key over the
-/// pawns.
+/// The passed pawns are [`passers`], by relative rank. The square in front of
+/// the pawn is not read, so a passer a knight has blockaded is counted as a
+/// passer: the stop square reads the pieces, and a term that reads the pieces
+/// cannot sit behind a key over the pawns.
 ///
 /// A pawn is isolated when no pawn of ours stands on either file beside it,
 /// and doubled when a pawn of ours stands behind it on its own file. Both are
@@ -189,16 +140,11 @@ pub(crate) fn weight(index: usize) -> i32 {
 /// tests below are what pin it.
 #[inline]
 pub(crate) fn counts_of(board: &Position, color: Color) -> [i32; COUNTS] {
-    let masks = &MASKS;
-    let side = color as usize;
-    let (ours, theirs) = board.sides(color);
-    let pawns = board.pawns();
-    let (our_pawns, their_pawns) = (pawns & ours, pawns & theirs);
+    let (ours, _) = board.sides(color);
+    let our_pawns = board.pawns() & ours;
     let mut counts = [0; COUNTS];
-    let mut remaining = our_pawns;
-    while remaining != 0 {
-        let square = remaining.trailing_zeros() as usize;
-        remaining &= remaining - 1;
+    for square in squares(passers(board, color)) {
+        let square = square as usize;
         let relative = match color {
             Color::White => square / 8,
             Color::Black => 7 - square / 8,
@@ -207,12 +153,7 @@ pub(crate) fn counts_of(board: &Position, color: Color) -> [i32; COUNTS] {
         // survive one. It has come no ranks or all eight, so it names none of
         // the six buckets and is left out of the passed count; the two file
         // counts below still read it
-        if !(1..PASSED_RANKS + 1).contains(&relative) {
-            continue;
-        }
-        if their_pawns & masks.front_span[side][square] == 0
-            && our_pawns & masks.file_ahead[side][square] == 0
-        {
+        if (1..PASSED_RANKS + 1).contains(&relative) {
             counts[relative - 1] += 1;
         }
     }
@@ -223,11 +164,10 @@ pub(crate) fn counts_of(board: &Position, color: Color) -> [i32; COUNTS] {
     counts
 }
 
-/// This side's passed pawns as a set, by the rule [`counts_of`] counts them
-/// on and on every rank: no pawn of theirs ahead on its file or a file beside
-/// it, and no pawn of ours ahead on its own file. Set-wise rather than a pawn
-/// at a time, for the leaf's [`super::passer_squares`], which cannot read it
-/// from the memo.
+/// This side's passed pawns as a set, on every rank: no pawn of theirs stands
+/// ahead of it on its file or a file beside it, and no pawn of ours ahead of
+/// it on its own file. The second clause leaves the rear of a doubled pair
+/// out. A pawn on an edge file has one file beside it and not two.
 #[inline]
 pub(crate) fn passers(board: &Position, color: Color) -> u64 {
     const FILE_A: u64 = 0x0101_0101_0101_0101;
@@ -245,7 +185,7 @@ pub(crate) fn passers(board: &Position, color: Color) -> u64 {
 /// The squares in front of a pawn of this colour on its own file.
 #[inline]
 pub(crate) fn file_ahead(square: u8, color: Color) -> u64 {
-    MASKS.file_ahead[color as usize][square as usize]
+    FILE_AHEAD[color as usize][square as usize]
 }
 
 /// The eight counts, written into `into`, which is what [`super::TERMS`] hands
@@ -282,7 +222,7 @@ pub(super) const CACHE_BITS: usize = 12;
 
 #[cfg(test)]
 mod tests {
-    use super::{Board, COUNTS, Color, MASKS, ahead_of, counts_of, files_of, pawn_files, spread};
+    use super::{Board, COUNTS, Color, FILE_AHEAD, ahead_of, counts_of, files_of, passers};
     use pretty_assertions::assert_eq;
 
     /// The counts by hand, because nothing else pins them: `eval` and the
@@ -442,35 +382,41 @@ mod tests {
         }
     }
 
-    /// The set-wise passers agree with the count, rank by rank, on every
-    /// position the hand counts above use and on a mixed one.
+    /// The passers against the rule read a square at a time, for a white pawn
+    /// and one other pawn of either colour on every pair of squares, and for
+    /// black on the same boards reflected. The passers are shifts and fills,
+    /// so this is where a file wrapping round an edge would show.
     #[test]
-    fn the_passer_set_agrees_with_the_passed_counts() {
-        for fen in [
-            "4k3/P4p2/8/3P2p1/3P4/PP2p2p/1P6/4K3 w - - 0 1",
-            "4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1",
-            "4k3/8/8/8/3pP3/8/8/4K3 w - - 0 1",
-            "4k3/8/8/4P3/4P3/8/8/4K3 w - - 0 1",
-            "4k3/8/8/1p6/P7/8/8/4K3 w - - 0 1",
-            "4k3/8/8/6p1/7P/8/8/4K3 w - - 0 1",
-            "r1bq1rk1/pp3ppp/2n5/8/8/2N5/PPP2PP1/R1BQK2R w KQ - 0 1",
-            "8/1p3k2/p1p5/P1P1p3/4P1p1/6P1/5K2/8 w - - 0 1",
-        ] {
-            let board = Board::from_fen(fen).unwrap();
-            for color in [Color::White, Color::Black] {
-                let counts = counts_of(&board, color);
-                let set = super::passers(&board, color);
-                for relative in 1..7 {
-                    let rank = match color {
-                        Color::White => relative,
-                        Color::Black => 7 - relative,
-                    };
-                    let on_rank = (set >> (rank * 8)) & 0xff;
-                    assert_eq!(
-                        on_rank.count_ones() as i32,
-                        counts[relative - 1],
-                        "{fen} {color:?} relative {relative}"
-                    );
+    fn a_passer_has_no_pawn_ahead_that_stops_it() {
+        let fen = |pawns: [(usize, char); 2]| {
+            let mut squares = ['1'; 64];
+            // where no pawn can give check
+            (squares[0], squares[63]) = ('k', 'K');
+            for (square, pawn) in pawns {
+                squares[square] = pawn;
+            }
+            let ranks: Vec<String> = squares.chunks(8).rev().map(String::from_iter).collect();
+            format!("{} w - - 0 1", ranks.join("/"))
+        };
+        for pawn in 8..56usize {
+            for other in (8..56usize).filter(|&other| other != pawn) {
+                let ahead = other / 8 > pawn / 8;
+                let apart = (other % 8).abs_diff(pawn % 8);
+                for (ours, reach) in [(true, 0), (false, 1)] {
+                    let passed = !(ahead && apart <= reach);
+                    let (white, black) = if ours { ('P', 'p') } else { ('p', 'P') };
+                    let up = fen([(pawn, 'P'), (other, white)]);
+                    let down = fen([(pawn ^ 56, 'p'), (other ^ 56, black)]);
+                    for (fen, color, square) in
+                        [(up, Color::White, pawn), (down, Color::Black, pawn ^ 56)]
+                    {
+                        let board = Board::from_fen(&fen).unwrap();
+                        assert_eq!(
+                            passers(&board, color) >> square & 1 == 1,
+                            passed,
+                            "{color:?} on {square}: {fen}"
+                        );
+                    }
                 }
             }
         }
@@ -510,111 +456,25 @@ mod tests {
         }
     }
 
-    /// A pawn's own file and the files beside it, and no more than that. The
-    /// edges are the case: two files there and not three, and not three with
-    /// the middle one stepped in the way the shelter's `king_files` steps it.
+    /// The forward fill holds every square in front of a pawn on its file and
+    /// never the pawn itself, which is what leaves a lone pawn undoubled.
     #[test]
-    fn a_pawn_names_its_own_file_and_the_ones_beside_it() {
+    fn the_fill_is_the_file_in_front_of_the_pawn() {
         for square in 0..64u8 {
-            let file = u32::from(square % 8);
-            let files = pawn_files(square);
-            let expected = if file == 0 || file == 7 { 2 } else { 3 };
-            assert_eq!(files.count_ones(), expected, "the files of {}", square);
-            assert_eq!(
-                files & (1 << file),
-                1 << file,
-                "not its own file: {}",
-                square
-            );
-            assert_eq!(
-                files.trailing_zeros() + expected - 1,
-                7 - files.leading_zeros(),
-                "the files of {} are not in a row",
-                square
-            );
-        }
-    }
-
-    /// Each front span holds every rank ahead of the pawn and no rank level
-    /// with it or behind it, on the files the pawn names and no others.
-    #[test]
-    fn the_front_span_is_the_files_beside_the_pawn_on_the_ranks_ahead() {
-        for square in 0..64u8 {
-            let rank = i32::from(square / 8);
-            for (side, forward) in [(Color::White, 1), (Color::Black, -1)] {
-                let span = MASKS.front_span[side as usize][square as usize];
-                let ranks = if forward == 1 { 7 - rank } else { rank };
+            let on_file = (0..64u8).filter(|other| other % 8 == square % 8);
+            let (above, below): (Vec<u8>, Vec<u8>) = on_file
+                .filter(|&other| other != square)
+                .partition(|&other| other > square);
+            for (side, ahead) in [(Color::White, above), (Color::Black, below)] {
+                let expected = ahead.iter().fold(0, |set, &other| set | 1u64 << other);
                 assert_eq!(
-                    span.count_ones(),
-                    pawn_files(square).count_ones() * ranks as u32,
-                    "{:?} on {}",
-                    side,
-                    square
-                );
-                if span != 0 {
-                    assert_eq!(
-                        files_of(span),
-                        pawn_files(square),
-                        "{:?} on {} covers other files",
-                        side,
-                        square
-                    );
-                }
-                for step in 0..8i32 {
-                    let on_rank = span & (0xffu64 << (step * 8));
-                    let ahead = (step - rank) * forward > 0;
-                    assert_eq!(
-                        on_rank != 0,
-                        ahead,
-                        "{:?} on {} holds rank {}",
-                        side,
-                        square,
-                        step
-                    );
-                }
-            }
-        }
-    }
-
-    /// The file ahead is the front span with the neighbouring files taken
-    /// off. It is its own table rather than worked out at the leaf, so this
-    /// is what says the two agree.
-    #[test]
-    fn the_file_ahead_is_the_front_span_on_the_pawns_own_file() {
-        for square in 0..64u8 {
-            let own = spread(1u8 << (square % 8));
-            for side in [Color::White, Color::Black] {
-                let i = side as usize;
-                assert_eq!(
-                    MASKS.file_ahead[i][square as usize],
-                    MASKS.front_span[i][square as usize] & own,
-                    "{:?} on {}",
-                    side,
-                    square
-                );
-            }
-        }
-    }
-
-    /// The forward fill holds every square in front of a pawn and never the
-    /// pawn itself, which is what leaves a lone pawn undoubled.
-    #[test]
-    fn the_fill_starts_one_rank_in_front_of_the_pawn() {
-        for square in 0..64u8 {
-            let pawn = 1u64 << square;
-            for side in [Color::White, Color::Black] {
-                let filled = ahead_of(pawn, side);
-                assert_eq!(
-                    filled & pawn,
-                    0,
-                    "{:?} on {} is in its own fill",
-                    side,
-                    square
+                    ahead_of(1 << square, side),
+                    expected,
+                    "{side:?} on {square}"
                 );
                 assert_eq!(
-                    filled, MASKS.file_ahead[side as usize][square as usize],
-                    "{:?} on {}",
-                    side, square
+                    FILE_AHEAD[side as usize][square as usize], expected,
+                    "{side:?} on {square}"
                 );
             }
         }

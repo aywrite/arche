@@ -12,11 +12,21 @@ will be tempted by both.
 """
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
+import build_corpus
 import harvest_games
 import pytest
+import yaml
+
+STRENGTH_BATCH = (
+    Path(__file__).resolve().parent.parent.parent
+    / ".github"
+    / "workflows"
+    / "strength-batch.yml"
+)
 
 
 def listing(*items):
@@ -317,3 +327,26 @@ def test_an_artifact_held_without_games_is_named(fake, tmp_path, capsys):
     assert (
         "held but carries no games.pgn: strength-1-1-shard-0" in capsys.readouterr().err
     )
+
+
+def test_the_strength_workflow_names_its_artifacts_as_the_harvest_reads_them():
+    workflow = yaml.safe_load(STRENGTH_BATCH.read_text(encoding="utf-8"))
+    assert workflow["env"]["ARTIFACTS"].startswith(harvest_games.PREFIX)
+    names = [
+        step["with"]["name"]
+        for job in workflow["jobs"].values()
+        for step in job["steps"]
+        if "actions/upload-artifact@" in step.get("uses", "")
+        and "tools/games.pgn" in step["with"]["path"]
+    ]
+    assert names
+    assert all(name.startswith("${{ env.ARTIFACTS }}-") for name in names)
+
+
+def test_the_strength_manifest_is_written_as_the_corpus_reads_it(tmp_path):
+    # the lines the workflow echoes, with a number where the shell puts one
+    text = STRENGTH_BATCH.read_text(encoding="utf-8")
+    echoed = re.findall(r'echo "(\w+: \$\{\w+\})"', text)
+    manifest = [re.sub(r"\$\{\w+\}", "7", line) for line in echoed]
+    (tmp_path / build_corpus.MANIFEST).write_text("\n".join(manifest))
+    assert build_corpus.run_of(tmp_path / "games.pgn") == "7-7-7"

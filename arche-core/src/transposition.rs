@@ -259,6 +259,12 @@ impl Found {
         self.0.map_or(NO_EVAL, |pv| pv.static_eval)
     }
 
+    /// The depth the entry was stored at, whatever its bound.
+    #[cfg(test)]
+    pub(crate) fn depth(self) -> Option<u8> {
+        self.0.map(|pv| pv.depth)
+    }
+
     /// The floor the entry puts under the position, where its bound is a
     /// floor or the truth, or none on a miss or a ceiling. The score is made
     /// relative to the root at `line_ply`.
@@ -913,6 +919,33 @@ impl TranspositionTable {
             entry.generation() == 0 || self.age(entry) >= STALE_AFTER_SEARCHES
         );
         replaceable
+    }
+
+    /// Ask the cache for the bucket a key's probe will read, ahead of the
+    /// probe. The search calls it before making a move, with the board's
+    /// guess at the key the move leads to, so the bucket travels while the
+    /// move is made and the child runs its entry. A wrong guess fetches a
+    /// bucket nothing reads and costs nothing else: no probe or store
+    /// depends on this having been called.
+    ///
+    /// x86-64 only, where the instruction is in the baseline. Elsewhere it
+    /// is nothing.
+    #[inline(always)]
+    pub(crate) fn prefetch(&self, key: u64) {
+        #[cfg(target_arch = "x86_64")]
+        {
+            use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
+            let home = self.index_for(key);
+            // in bounds as `bucket` says, and `wrapping_add` would not
+            // need it to be
+            let bucket = self.table.as_ptr().wrapping_add(home.0);
+            // SAFETY: a prefetch is a hint that reads and writes nothing
+            // and faults on no address, so any pointer is sound here; this
+            // one is a bucket of the table
+            unsafe { _mm_prefetch::<_MM_HINT_T0>(bucket.cast::<i8>()) }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        let _ = key;
     }
 
     #[inline]

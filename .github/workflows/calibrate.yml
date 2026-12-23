@@ -385,7 +385,10 @@ jobs:
 
   release-notes:
     needs: estimate
-    if: inputs.publish
+    # a rung that played nothing fails the play job, and a guard that does not
+    # say otherwise is skipped with it, though the estimate over the rest was
+    # made and its line is waiting
+    if: ${{ !cancelled() && inputs.publish && needs.estimate.outputs.line != '' }}
     permissions:
       contents: write
     uses: ./.github/workflows/release-note.yml

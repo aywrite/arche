@@ -179,7 +179,7 @@ impl MoveOrdering {
         }
     }
 
-    /// Forget both memories, and the line the continuation table is read
+    /// Forget the three memories, and the line the continuation table is read
     /// under. Each `go` starts with this: the memories describe the tree
     /// being searched now, and the iterations of one deepening share them.
     pub(crate) fn forget(&mut self) {
@@ -506,18 +506,21 @@ impl MoveOrdering {
                 losing: 0,
             };
         }
-        let keys = &mut keys[..captures];
-        for i in 1..keys.len() {
-            let k = keys[i];
-            let mut j = i;
-            while j > 0 && keys[j - 1] > k {
-                keys[j] = keys[j - 1];
-                j -= 1;
-            }
-            keys[j] = k;
-        }
+        // a list of `FIXED_CAPTURES` or fewer is held in a small array and
+        // placed by a fixed set of compares, so neither the copy nor the
+        // ranking runs a loop whose end varies with the count. A slot past
+        // the last capture repeats it, and writes it to its own place a
+        // second time
+        let few = (1..=FIXED_CAPTURES).contains(&captures);
+        let mut held = [Play::NOWHERE; FIXED_CAPTURES];
         let sorted = &mut self.sorted;
-        sorted[..captures].copy_from_slice(&moves[..captures]);
+        if few {
+            for (j, slot) in held.iter_mut().enumerate() {
+                *slot = moves[j.min(captures - 1)];
+            }
+        } else {
+            sorted[..captures].copy_from_slice(&moves[..captures]);
+        }
         // the head the front captures are written from: one place in when a
         // quiet table's move goes ahead of them
         let head = match quiet_table {
@@ -541,11 +544,35 @@ impl MoveOrdering {
                 1
             }
         };
-        for (slot, key) in moves[head..head + front].iter_mut().zip(&keys[..front]) {
-            *slot = sorted[(key & PLACE_MASK) as usize];
-        }
-        for (slot, key) in moves[len - losing..].iter_mut().zip(&keys[front..]) {
-            *slot = sorted[(key & PLACE_MASK) as usize];
+        // each capture straight to its place by rank: the count of the keys
+        // under its own, which are distinct since each carries its place. A
+        // rank under `front` is a front capture, behind the head; the rest
+        // are the losing tail at the end of the list
+        let gap = len - losing - head - front;
+        if few {
+            let mut padded = [i64::MAX; FIXED_CAPTURES];
+            for (j, slot) in padded.iter_mut().enumerate() {
+                *slot = if j < captures { keys[j] } else { i64::MAX };
+            }
+            for (i, held) in held.iter().enumerate() {
+                let key = padded[i.min(captures - 1)];
+                let rank = padded
+                    .iter()
+                    .map(|&other| usize::from(other < key))
+                    .sum::<usize>();
+                let place = head + rank + usize::from(rank >= front) * gap;
+                moves[place] = *held;
+            }
+        } else {
+            let keys = &keys[..captures];
+            for (i, &key) in keys.iter().enumerate() {
+                let rank = keys
+                    .iter()
+                    .map(|&other| usize::from(other < key))
+                    .sum::<usize>();
+                let place = head + rank + usize::from(rank >= front) * gap;
+                moves[place] = sorted[i];
+            }
         }
         Ordered {
             front: front + head,
@@ -968,39 +995,49 @@ fn pack_quiet(bonus: i32, place: usize) -> i32 {
 }
 
 /// Where the least key of `keys[t..len]` stands. The keys are distinct and
-/// the four after `len` are `i32::MAX`, so the vector reads past the run
-/// find nothing and the first equal lane is the one.
+/// the four after `len` are `i32::MAX`, so a lane that reads past the run
+/// never records a place, and the one lane whose least is the whole run's
+/// holds it.
 #[cfg(all(target_arch = "x86_64", target_feature = "sse4.1"))]
 #[inline(always)]
 fn least_from(keys: &[i32; QUIET_KEYS], t: usize, len: usize) -> usize {
     use core::arch::x86_64::{
-        __m128i, _mm_castsi128_ps, _mm_cmpeq_epi32, _mm_loadu_si128, _mm_min_epi32,
-        _mm_movemask_ps, _mm_set1_epi32, _mm_shuffle_epi32,
+        __m128i, _mm_add_epi32, _mm_blendv_epi8, _mm_castsi128_ps, _mm_cmpeq_epi32,
+        _mm_cmpgt_epi32, _mm_loadu_si128, _mm_min_epi32, _mm_movemask_ps, _mm_set1_epi32,
+        _mm_setr_epi32, _mm_shuffle_epi32, _mm_storeu_si128,
     };
     assert!(t < len && len + 4 <= QUIET_KEYS);
     // SAFETY: the build enables sse4.1, which the cfg on this function
-    // checks, and every load starts under `len`, whose four lanes the
-    // assert above keeps inside the array
+    // checks, every load starts under `len`, whose four lanes the assert
+    // above keeps inside the array, and the one store fills `places`, which
+    // is four lanes wide and needs no alignment
     unsafe {
         let at = |j: usize| _mm_loadu_si128(keys.as_ptr().add(j).cast::<__m128i>());
+        // each lane keeps its least key and where it stood, so the place
+        // comes out of the one pass rather than a second search for it
         let mut least = _mm_set1_epi32(i32::MAX);
+        let mut place = _mm_set1_epi32(0);
+        let first = t as i32;
+        let mut here = _mm_setr_epi32(first, first + 1, first + 2, first + 3);
+        let step = _mm_set1_epi32(4);
         let mut j = t;
         while j < len {
-            least = _mm_min_epi32(least, at(j));
+            let four = at(j);
+            let lower = _mm_cmpgt_epi32(least, four);
+            least = _mm_min_epi32(least, four);
+            place = _mm_blendv_epi8(place, here, lower);
+            here = _mm_add_epi32(here, step);
             j += 4;
         }
-        least = _mm_min_epi32(least, _mm_shuffle_epi32::<0b01_00_11_10>(least));
-        least = _mm_min_epi32(least, _mm_shuffle_epi32::<0b10_11_00_01>(least));
-        let mut j = t;
-        while j < len {
-            let mask = _mm_movemask_ps(_mm_castsi128_ps(_mm_cmpeq_epi32(at(j), least)));
-            if mask != 0 {
-                return j + mask.trailing_zeros() as usize;
-            }
-            j += 4;
-        }
+        let mut whole = _mm_min_epi32(least, _mm_shuffle_epi32::<0b01_00_11_10>(least));
+        whole = _mm_min_epi32(whole, _mm_shuffle_epi32::<0b10_11_00_01>(whole));
+        // the keys are distinct, so one lane holds the least
+        let lane = _mm_movemask_ps(_mm_castsi128_ps(_mm_cmpeq_epi32(least, whole))).trailing_zeros()
+            as usize;
+        let mut places = [0i32; 4];
+        _mm_storeu_si128(places.as_mut_ptr().cast::<__m128i>(), place);
+        places[lane & 3] as usize
     }
-    unreachable!("the least key was not found again")
 }
 
 #[cfg(not(all(target_arch = "x86_64", target_feature = "sse4.1")))]
@@ -1207,6 +1244,10 @@ impl KillerRanks {
 fn history_index(m: &Play) -> usize {
     usize::from(m.from & 63) << 6 | usize::from(m.to & 63)
 }
+
+/// How many captures `order_split_inner` places by a fixed set of compares
+/// rather than by loops as long as the list.
+const FIXED_CAPTURES: usize = 2;
 
 /// How long a rest `sort_rest` orders by rank. The rank costs a compare
 /// for every pair, which outgrows the insertion sort's shifts on a long run.
@@ -1925,13 +1966,23 @@ mod memory {
     }
 
     #[test]
-    fn forgetting_empties_both_memories() {
+    fn forgetting_empties_every_memory() {
         let mut ordering = MoveOrdering::new();
         let m = quiet(8, 16);
         let tried = quiet(9, 17);
+        // the knight's move before, for the continuation table to key by
+        ordering.played(&Board::new(), &quiet(6, 21), 1, u8::MAX);
         ordering.cutoff(&Board::new(), Color::White, &m, &[tried], 2, 4);
         assert!(ordering.history[Color::White as usize][9][17] < 0);
+        assert!(ordering.continuation.iter().any(|entry| *entry != 0));
         ordering.forget();
+        assert!(ordering.continuation.iter().all(|entry| *entry == 0));
+        assert!(
+            ordering
+                .line
+                .iter()
+                .all(|before| *before == super::NO_PREVIOUS)
+        );
         assert_eq!(ordering.killers[2], [None, None]);
         assert_eq!(ordering.history[Color::White as usize][8][16], 0);
         // a marked down entry goes with the rest of them

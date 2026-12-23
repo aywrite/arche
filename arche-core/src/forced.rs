@@ -29,9 +29,8 @@ use std::fmt;
 /// About one decision in every this many, unless the command says
 /// otherwise. Every kept decision costs a search of its root, so the rate
 /// is far sparser than the recorders' whose rows cost nothing. On the bench
-/// it inverts 22 decisions at depth nine and moves no root, and 144 at the
-/// default depth of eleven, moving two. That is too few to read a rate
-/// from, so a reading at depth nine asks for something nearer `every 300`.
+/// it keeps too few to read a rate from; docs/INSTRUMENTS.md says how few
+/// and what to ask for instead.
 pub const DEFAULT_EVERY: u32 = 100_000;
 
 /// What can be inverted.
@@ -127,6 +126,8 @@ impl Kinds {
 /// stored. Two parents that reach one child at one depth share an address,
 /// and a forced run then inverts both; the row's columns describe the
 /// first. The depth is the deciding node's, the check extension included.
+/// The shortcuts decide before the internal iterative reduction, so theirs
+/// is the depth asked for, and a skip's or a scout's is the reduced one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Address {
     pub kind: Kind,

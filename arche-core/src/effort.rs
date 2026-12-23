@@ -85,7 +85,8 @@ pub struct Event {
     /// records back without them.
     pub key: u64,
     pub fen: String,
-    /// The check extension included.
+    /// The depth the node was searched to, the check extension and the
+    /// internal iterative reduction included.
     pub depth: u8,
     pub cut: bool,
     /// Nodes spent under this node, quiescence included.
@@ -296,8 +297,8 @@ fn side(
         depths.absorb(engine.effort_tally());
         let result = match outcome {
             SearchOutcome::Complete(result, _) | SearchOutcome::Aborted(Some(result)) => result,
-            // depth one runs whatever the budget says, so this is a root
-            // with no move to make, which is no reading
+            // the deepening answers whatever the budget says, so this is a
+            // root with no move to make, which is no reading
             other => panic!("effort position {} answered {:?}", position.id, other),
         };
         answered.push(Answered {

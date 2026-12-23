@@ -15,9 +15,9 @@
 //! away from `CHECKMATE_SCORE`, so a faster mate wins the comparison.
 //! Everything within a thousand of it is a mate and nothing else can be.
 //! The search asks `is_mate` before it prunes against a bound, because a
-//! cutoff there would leave a faster mate unsearched, and caps what a pass
-//! proved with `below_the_mate_window`, because a pass is not a move and
-//! cannot force anything.
+//! cutoff there would leave a faster mate unsearched, and asks it again of
+//! what a null move pass returned, because a pass is not a move and cannot
+//! force anything.
 
 use crate::misc::Score;
 
@@ -42,12 +42,6 @@ pub(crate) fn checkmate_in(score: Score) -> Option<Score> {
         mate = -mate;
     }
     Some(mate)
-}
-
-/// The score capped just under where mates are read, for a claim that a
-/// position is very good without being a claim that it is won.
-pub(crate) fn below_the_mate_window(score: Score) -> Score {
-    score.min(CHECKMATE_THRESHOLD - 1)
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -78,7 +72,7 @@ impl Value {
     }
 
     /// A score whose taint was established elsewhere: a stored entry read
-    /// back, or a pass's answer clamped under the mate window.
+    /// back, or a pass's answer.
     pub fn with_taint(score: Score, tainted: bool) -> Self {
         Self { score, tainted }
     }
@@ -173,8 +167,8 @@ impl Taint {
 #[cfg(test)]
 mod tests {
     use super::{
-        CHECKMATE_SCORE, CHECKMATE_THRESHOLD, MateDistanceWindow, Taint, Value,
-        below_the_mate_window, can_narrow, checkmate_in, is_mate, mate_distance_window,
+        CHECKMATE_SCORE, CHECKMATE_THRESHOLD, MateDistanceWindow, Taint, Value, can_narrow,
+        checkmate_in, is_mate, mate_distance_window,
     };
     use crate::engine::MAX_PLY;
     use crate::misc::Score;
@@ -496,14 +490,5 @@ mod tests {
         for eval in [0 as Score, 900, -2500, 9000] {
             assert!(!is_mate(eval));
         }
-    }
-
-    #[test]
-    fn the_cap_holds_a_score_out_of_the_mate_window() {
-        let capped = below_the_mate_window(Value::mated(0).score.abs());
-        assert!(!is_mate(capped));
-        // and an honest score passes through untouched
-        assert_eq!(below_the_mate_window(37), 37);
-        assert_eq!(below_the_mate_window(-40), -40);
     }
 }

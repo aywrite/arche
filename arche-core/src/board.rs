@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2022-2026 Andrew Wright
 
-use super::bitboard::BitBoard;
+use super::bitboard::{BitBoard, squares};
 use super::misc::{
     CastlePermissions, Color, Coordinate, File, Piece, PromotePiece, coordinate_to_index, rank_of,
 };
@@ -27,8 +27,8 @@ pub type MoveList = SmallVec<[Play; MOVE_LIST_INLINE]>;
 /// piece has more than 27 moves (a queen in the centre of an empty board)
 /// and a side has at most 63 pieces besides its king, which `from_fen`
 /// requires, so this bounds any parsed position and the quiet buffer needs no
-/// check on a push. The buffer is uninitialised,
-/// so the width costs stack and nothing else.
+/// check on a push. The buffer is uninitialised, so the width costs stack
+/// and nothing else.
 const MAX_GENERATED: usize = 64 * 27;
 
 /// See `Board::check_info`.
@@ -161,14 +161,6 @@ const RANK_2: u64 = 0xFF << 8;
 const RANK_3: u64 = 0xFF << 16;
 const RANK_6: u64 = 0xFF << 40;
 const RANK_7: u64 = 0xFF << 48;
-
-/// Pop the lowest set bit and return its index.
-#[inline(always)]
-pub(crate) fn pop_lsb(bb: &mut u64) -> u8 {
-    let i = bb.trailing_zeros() as u8;
-    *bb &= *bb - 1;
-    i
-}
 
 /// Which probe a made move needs before it stands: whether it could have
 /// exposed its own king, and along which kind of line if so.
@@ -476,11 +468,9 @@ pub(crate) fn king_attacks(from: u8) -> u64 {
 /// every leaf. The file masks stop the shift carrying a bit around into the
 /// next rank.
 pub(crate) const fn pawn_attacks(pawns: u64, color: Color) -> u64 {
-    const A_FILE: u64 = 0x0101_0101_0101_0101;
-    const H_FILE: u64 = 0x8080_8080_8080_8080;
     match color {
-        Color::White => ((pawns & !A_FILE) << 7) | ((pawns & !H_FILE) << 9),
-        Color::Black => ((pawns & !H_FILE) >> 7) | ((pawns & !A_FILE) >> 9),
+        Color::White => ((pawns & !FILE_A) << 7) | ((pawns & !FILE_H) << 9),
+        Color::Black => ((pawns & !FILE_H) >> 7) | ((pawns & !FILE_A) >> 9),
     }
 }
 
@@ -955,9 +945,7 @@ impl Position {
         let evasion_filter = if EVASIONS { self.evasion_targets() } else { !0 };
         let target_filter = king_filter & evasion_filter;
         let push = |front: &mut Front, back: &mut Back, from: u8, targets: u64| {
-            let mut captures = targets & capture_mask;
-            while captures != 0 {
-                let to = pop_lsb(&mut captures);
+            for to in squares(targets & capture_mask) {
                 front.push(Play::new(
                     from,
                     to,
@@ -968,34 +956,24 @@ impl Position {
                 ));
             }
             if !CAPTURES_ONLY {
-                let mut quiets = targets & !capture_mask;
-                while quiets != 0 {
-                    let to = pop_lsb(&mut quiets);
+                for to in squares(targets & !capture_mask) {
                     back.push(Play::new(from, to, None, None, false, false));
                 }
             }
         };
-        let mut knights = self.knights() & color_mask;
-        while knights != 0 {
-            let from = pop_lsb(&mut knights);
+        for from in squares(self.knights() & color_mask) {
             let targets = attack_masks.knights[from as usize] & target_filter;
             push(front, back, from, targets);
         }
-        let mut queens_and_rooks = (self.queens() | self.rooks()) & color_mask;
-        while queens_and_rooks != 0 {
-            let from = pop_lsb(&mut queens_and_rooks);
+        for from in squares((self.queens() | self.rooks()) & color_mask) {
             let targets = magic.get_straight_move(from, all_pieces) & target_filter;
             push(front, back, from, targets);
         }
-        let mut queens_and_bishops = (self.queens() | self.bishops()) & color_mask;
-        while queens_and_bishops != 0 {
-            let from = pop_lsb(&mut queens_and_bishops);
+        for from in squares((self.queens() | self.bishops()) & color_mask) {
             let targets = magic.get_diagonal_move(from, all_pieces) & target_filter;
             push(front, back, from, targets);
         }
-        let mut kings = self.kings() & color_mask;
-        while kings != 0 {
-            let from = pop_lsb(&mut kings);
+        for from in squares(self.kings() & color_mask) {
             let targets = attack_masks.kings[from as usize] & king_filter;
             push(front, back, from, targets);
             if CAPTURES_ONLY {
@@ -1043,14 +1021,16 @@ impl Position {
         let empty = !all_pieces;
         // `seventh` is the rank a pawn promotes from, `takers` the pawns
         // with a capture, `singles` and `doubles` the pawns whose single or
-        // double push is open (and, in check, blocks)
+        // double push is open (and, in check, blocks). The takers are read
+        // backwards: the squares the other colour's pawns would attack from
+        // the pieces to be taken
         let (seventh, takers, singles, doubles, en_passant_from) = match self.active_color {
             Color::White => {
                 let one = (pawns << 8) & empty;
                 let two = ((one & RANK_3) << 8) & empty & evasion_filter;
                 (
                     RANK_7,
-                    (((taken & !FILE_H) >> 7) | ((taken & !FILE_A) >> 9)) & pawns,
+                    pawn_attacks(taken, Color::Black) & pawns,
                     (one & evasion_filter) >> 8,
                     two >> 16,
                     self.en_passant
@@ -1062,7 +1042,7 @@ impl Position {
                 let two = ((one & RANK_6) >> 8) & empty & evasion_filter;
                 (
                     RANK_2,
-                    (((taken & !FILE_A) << 7) | ((taken & !FILE_H) << 9)) & pawns,
+                    pawn_attacks(taken, Color::White) & pawns,
                     (one & evasion_filter) << 8,
                     two << 16,
                     self.en_passant
@@ -1071,25 +1051,21 @@ impl Position {
             }
         };
         let en_passant_from = en_passant_from & pawns;
-        let mut capturing = takers | en_passant_from;
-        while capturing != 0 {
-            let from = pop_lsb(&mut capturing);
+        for from in squares(takers | en_passant_from) {
             let attacks = match self.active_color {
                 Color::White => attack_masks.black_pawns[from as usize],
                 Color::Black => attack_masks.white_pawns[from as usize],
             };
-            let mut targets = attacks & taken;
+            let targets = attacks & taken;
             if seventh.is_bit_set(from) {
-                while targets != 0 {
-                    let to = pop_lsb(&mut targets);
+                for to in squares(targets) {
                     let capture = self.get_piece_index(to);
                     for p in PromotePiece::VARIANTS {
                         front.push(Play::new(from, to, capture, Some(p), false, false));
                     }
                 }
             } else {
-                while targets != 0 {
-                    let to = pop_lsb(&mut targets);
+                for to in squares(targets) {
                     front.push(Play::new(
                         from,
                         to,
@@ -1108,13 +1084,12 @@ impl Position {
         let captures = front.len;
         // the captures list keeps the promoting pushes: quiescence would
         // otherwise stand a pawn on the seventh and score it as a pawn
-        let mut pushing = if CAPTURES_ONLY {
+        let pushing = if CAPTURES_ONLY {
             singles & seventh
         } else {
             singles | doubles
         };
-        while pushing != 0 {
-            let from = pop_lsb(&mut pushing);
+        for from in squares(pushing) {
             let to = match self.active_color {
                 Color::White => from + 8,
                 Color::Black => from - 8,
@@ -1202,9 +1177,7 @@ impl Position {
     /// builds it. `key` is meant to equal this at all times.
     fn recompute_key(&self) -> u64 {
         let mut key = INITIAL_KEY;
-        let mut occupied = self.white | self.black;
-        while occupied != 0 {
-            let index = pop_lsb(&mut occupied);
+        for index in squares(self.white | self.black) {
             if let Some((piece, color)) = self.get_piece_and_color_index(index) {
                 key ^= ZOBRIST.get_piece_key(index, piece, color);
             }
@@ -1223,9 +1196,7 @@ impl Position {
     /// equal this at all times.
     fn recompute_pawn_key(&self) -> u64 {
         let mut key = 0;
-        let mut pawns = self.pawns();
-        while pawns != 0 {
-            let index = pop_lsb(&mut pawns);
+        for index in squares(self.pawns()) {
             let color = if self.white.is_bit_set(index) {
                 Color::White
             } else {
@@ -1249,15 +1220,14 @@ impl Position {
         // popped off the piece boards rather than asked of each square: this
         // runs on every move of every debug test, and the per-square walk
         // took the debug half of ci from under five minutes to fourteen
-        let mut squares = [None; 64];
+        let mut standing = [None; 64];
         for (index, board) in self.pieces.iter().enumerate() {
             let piece = Piece::PIECES[index];
-            let mut remaining = *board;
-            while remaining != 0 {
-                squares[pop_lsb(&mut remaining) as usize] = Some(piece);
+            for square in squares(*board) {
+                standing[square as usize] = Some(piece);
             }
         }
-        squares
+        standing
     }
 
     pub fn square_attacked(&self, index: u8, color: Color) -> bool {
@@ -1301,11 +1271,7 @@ impl Position {
             }
         }
 
-        if (attack_masks.kings[index as usize] & self.kings() & color_mask) > 0 {
-            return true;
-        }
-
-        false
+        (attack_masks.kings[index as usize] & self.kings() & color_mask) > 0
     }
 
     /// Whether a rook line (`STRAIGHT`) or a bishop line of `color`'s reaches
@@ -1446,12 +1412,11 @@ impl Position {
     /// A side's direct attackers packed as `swap_table` counts them, masked to
     /// its code tables' length.
     #[inline(always)]
-    fn attacker_code(&self, mut set: u64) -> usize {
+    fn attacker_code(&self, set: u64) -> usize {
         let mut code = 0;
-        while set != 0 {
-            let at = set.trailing_zeros() as usize & 63;
+        for index in squares(set) {
+            let at = (index & 63) as usize;
             code += swap_table::PLACE_VALUE[self.squares[at].map_or(6, |p| p as usize)];
-            set &= set - 1;
         }
         code & (swap_table::CODES - 1)
     }
@@ -1617,16 +1582,40 @@ impl Board {
         debug_assert!(!self.in_check());
         let (ours, _) = self.sides(self.active_color);
         let enemy = !self.active_color;
-        let mut steps = king_attacks(self.king_index(self.active_color)) & !ours;
-        let mut king_can_move = false;
-        while steps != 0 {
-            if !self.square_attacked(pop_lsb(&mut steps), enemy) {
-                king_can_move = true;
-                break;
-            }
-        }
+        let steps = king_attacks(self.king_index(self.active_color)) & !ours;
+        let king_can_move = squares(steps).any(|to| !self.square_attacked(to, enemy));
         debug_assert!(!king_can_move || self.has_legal_move());
         king_can_move || self.has_legal_move()
+    }
+
+    /// A guess at the key the position has after `play`, from the squares
+    /// alone and before anything is copied, for fetching the child's table
+    /// bucket while the move is made (`TranspositionTable::prefetch`).
+    /// Nothing may read it as the key.
+    ///
+    /// It is the key exactly for a move that takes or leaves a piece on its
+    /// two squares and changes nothing else. It is wrong for a castle, a
+    /// promotion, an en passant capture, a move that changes the castle
+    /// rights and a double push a pawn can answer, which together are few
+    /// enough that pricing them here would cost more than the buckets they
+    /// miss. An en passant square standing before the move is taken out,
+    /// since every reply to such a push would otherwise miss.
+    #[inline(always)]
+    pub(crate) fn key_after_guess(&self, play: &Play) -> u64 {
+        let position: &Position = self;
+        let color = position.active_color;
+        let mut key = position.key ^ ZOBRIST.side;
+        if let Some(piece) = position.squares[(play.from & 63) as usize] {
+            key ^= ZOBRIST.get_piece_key(play.from, piece, color)
+                ^ ZOBRIST.get_piece_key(play.to, piece, color);
+        }
+        if let Some(capture) = play.capture {
+            key ^= ZOBRIST.get_piece_key(play.to, capture, !color);
+        }
+        if let Some(en_passant) = position.en_passant {
+            key ^= ZOBRIST.en_passant_key(en_passant.as_index());
+        }
+        key
     }
 
     pub(crate) fn make_move(&mut self, play: &Play) -> bool {
@@ -2229,12 +2218,11 @@ impl Position {
         let pawns = attack_masks.pawn_attackers_of(king, self.active_color);
         let diagonal = magic.get_diagonal_move(king, occupied);
         let straight = magic.get_straight_move(king, occupied);
-        let mut snipers = (attack_masks.diagonal[king as usize] & (self.bishops() | self.queens())
+        let snipers = (attack_masks.diagonal[king as usize] & (self.bishops() | self.queens())
             | attack_masks.straight[king as usize] & (self.rooks() | self.queens()))
             & ours;
         let mut blockers = 0;
-        while snipers != 0 {
-            let sniper = pop_lsb(&mut snipers);
+        for sniper in squares(snipers) {
             let between = BETWEEN[king as usize][sniper as usize] & occupied;
             if between != 0 && between & (between - 1) == 0 {
                 blockers |= between & ours;
@@ -2803,7 +2791,7 @@ impl fmt::Display for Board {
         writeln!(f)?;
         writeln!(
             f,
-            "{:?} to play.  | {} {:?} ply: {} move: {} last capture: {} material: {}",
+            "{:?} to play.  | {} {:?} ply: {} move: {} fifty: {} material: {}",
             self.active_color,
             self.castle.as_fen(),
             self.en_passant,
@@ -3439,6 +3427,71 @@ mod position_key {
         // both lines end with a knight move, so any en passant right on the
         // way has expired
         assert_eq!(a.key, b.key);
+    }
+}
+
+#[cfg(test)]
+mod key_guess {
+    use super::{Board, fens};
+    use crate::bench;
+    use pretty_assertions::assert_eq;
+
+    /// Two plies from every core and bench position. The guess is the key
+    /// for every move outside the kinds its comment gives up, and those
+    /// kinds are few. Replies to a double push a pawn can answer have to be
+    /// in the walk, since they are where the square taken out of the guess
+    /// is read.
+    #[test]
+    fn the_guess_is_the_key_for_a_move_that_changes_only_its_two_squares() {
+        #[derive(Default)]
+        struct Counts {
+            plain: usize,
+            other: usize,
+            after_a_push: usize,
+        }
+        fn walk(board: &mut Board, depth: usize, counts: &mut Counts) {
+            for play in &board.generate_moves() {
+                let guess = board.key_after_guess(play);
+                let rights = board.castle;
+                let answers_a_push = board.en_passant.is_some();
+                if !board.make_move(play) {
+                    continue;
+                }
+                let changes_more = play.castle
+                    || play.en_passant
+                    || play.promote.is_some()
+                    || board.castle != rights
+                    || board.en_passant.is_some();
+                if changes_more {
+                    counts.other += 1;
+                } else {
+                    counts.plain += 1;
+                    counts.after_a_push += usize::from(answers_a_push);
+                    assert_eq!(guess, board.key, "{} into {}", play, board.to_fen());
+                }
+                if depth > 1 {
+                    walk(board, depth - 1, counts);
+                }
+                board.undo_move();
+            }
+        }
+        let mut fens: Vec<String> = fens::CORE.iter().map(|f| f.to_string()).collect();
+        fens.extend(bench::positions().into_iter().map(|p| p.fen));
+        let mut counts = Counts::default();
+        for fen in fens {
+            let mut board = Board::from_fen(&fen).unwrap();
+            walk(&mut board, 2, &mut counts);
+        }
+        assert!(
+            counts.plain > 9 * counts.other,
+            "the guess priced {} moves and gave up {}",
+            counts.plain,
+            counts.other
+        );
+        assert!(
+            counts.after_a_push > 0,
+            "no reply to a double push a pawn could answer was walked"
+        );
     }
 }
 

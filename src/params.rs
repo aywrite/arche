@@ -140,9 +140,8 @@ impl<'a, T> Param<'a, T> {
     }
 
     /// The value read, or a refusal under the setting's own name for a
-    /// keyword that is bare or unreadable. For the binary's arguments. An
-    /// absent keyword is `Ok(None)`, since leaving it off asks for the
-    /// default.
+    /// keyword that is bare or unreadable. An absent keyword is `Ok(None)`,
+    /// since leaving it off asks for the default.
     pub(crate) fn or_refuse(self, keyword: &str) -> Result<Option<T>, String> {
         match self {
             Param::Read(value) => Ok(Some(value)),

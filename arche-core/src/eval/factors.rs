@@ -131,9 +131,7 @@ const fn lane_bounds() -> [i64; RANK] {
                 kept[0] = magnitude;
                 let mut at = 1;
                 while at != MOST_PIECES && kept[at] < kept[at - 1] {
-                    let smaller = kept[at];
-                    kept[at] = kept[at - 1];
-                    kept[at - 1] = smaller;
+                    kept.swap(at, at - 1);
                     at += 1;
                 }
             }

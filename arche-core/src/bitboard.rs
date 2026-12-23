@@ -51,3 +51,39 @@ impl BitBoard for u64 {
         }
     }
 }
+
+/// The squares of a bitboard, from the lowest. See [`squares`].
+pub(crate) struct Squares(u64);
+
+/// Walk the set squares of `set`, from the lowest to the highest. Each is
+/// popped off as it is asked for, and nothing is collected first.
+#[inline(always)]
+pub(crate) fn squares(set: u64) -> Squares {
+    Squares(set)
+}
+
+impl Iterator for Squares {
+    type Item = u8;
+
+    #[inline(always)]
+    fn next(&mut self) -> Option<u8> {
+        if self.0 == 0 {
+            return None;
+        }
+        let index = self.0.trailing_zeros() as u8;
+        self.0 &= self.0 - 1;
+        Some(index)
+    }
+}
+
+#[cfg(test)]
+mod walk {
+    use super::squares;
+
+    #[test]
+    fn the_squares_come_from_the_lowest_and_each_once() {
+        assert_eq!(squares(0).next(), None);
+        assert!(squares(u64::MAX).eq(0..64));
+        assert!(squares(1 | 1 << 9 | 1 << 63).eq([0, 9, 63]));
+    }
+}

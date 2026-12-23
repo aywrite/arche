@@ -105,12 +105,14 @@ def same_engine(name: str, known: list[str]) -> bool:
 
 def games_in(
     text: str, candidate: list[str], baseline: list[str]
-) -> tuple[list[Game], int]:
-    """The games between the two sides, and how many were passed over: for
-    too little thinking time on one side, or for a comment count that does
-    not match the plies, where the sides could not be told apart."""
+) -> tuple[list[Game], int, int]:
+    """The games between the two sides, how many were passed over (for too
+    little thinking time on one side, or for a comment count that does not
+    match the plies, where the sides could not be told apart), and how many
+    were played by engines under other names."""
     games = []
     skipped = 0
+    strangers = 0
     for block in re.split(r"\n(?=\[Event )", text):
         tags = dict(TAG.findall(block))
         white, black = tags.get("White", ""), tags.get("Black", "")
@@ -119,6 +121,8 @@ def games_in(
         elif same_engine(black, candidate) and same_engine(white, baseline):
             candidate_side = 1
         else:
+            # what stands before the first game is no game
+            strangers += bool(tags)
             continue
         black_first = " b " in tags.get("FEN", "")
         movetext = block.split("\n\n", 1)[1] if "\n\n" in block else ""
@@ -134,12 +138,20 @@ def games_in(
             continue
         rates = [side.nodes / side.counted for side in both]
         games.append(Game(rates[candidate_side], rates[1 - candidate_side]))
-    return games, skipped
+    return games, skipped, strangers
 
 
-def report(games: list[Game], skipped: int) -> list[str]:
+def report(games: list[Game], skipped: int, strangers: int = 0) -> list[str]:
     """The summary's section, in markdown."""
     lines = ["### Speed in the games", ""]
+    if strangers:
+        lines += [
+            (
+                f"{strangers} games name an engine that is neither side and are "
+                "not read."
+            ),
+            "",
+        ]
     if speed.signed_rank_depth(len(games)) == 0:
         lines.append(
             f"{len(games)} games with thinking time on both sides, too few "
@@ -185,16 +197,17 @@ def main(argv: list[str]) -> int:
     if set(args.candidate) & set(args.baseline):
         parser.error("the two sides share a name, so the games cannot tell them apart")
     games: list[Game] = []
-    skipped = 0
+    skipped = strangers = 0
     for pgn in sorted(args.games.rglob("games.pgn")):
-        found, passed = games_in(
+        found, passed, others = games_in(
             pgn.read_text(encoding="utf-8", errors="replace"),
             args.candidate,
             args.baseline,
         )
         games += found
         skipped += passed
-    for line in report(games, skipped):
+        strangers += others
+    for line in report(games, skipped, strangers):
         print(line)
     return 0
 

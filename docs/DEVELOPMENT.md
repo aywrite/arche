@@ -441,7 +441,8 @@ python3 scripts/instructions.py <base binary> <candidate binary>
 ```
 
 It runs each side's bench once under cachegrind with the cache simulation off
-and prints the instructions, the nodes and the instructions a node. `--games`
+and prints the instructions, the nodes and the instructions a node, then the
+mispredicted branches and the mispredicts a node. `--games`
 counts the games suite instead, and both sides need a build that has it. The
 count repeats to within a few hundred instructions (e9afc4d), so one run a side
 is enough and a change far smaller than the rate can see is a real one. It
@@ -454,7 +455,7 @@ instructions, so a change that trades an instruction for a miss reads as a win
 here and a loss in the rate. Edits made for other reasons move the count too.
 Over v0.4.6 to ffdb1f0, 30 of the 34 such steps that changed the binary moved
 it by under 30,000 instructions and the other four by up to 0.63%, so the
-script's last line calls a change within ±0.7% one such an edit could have
+script's verdict calls a change within ±0.7% one such an edit could have
 made. Four of the 17 steps made for speed fell inside that band as well, so
 inside it the count cannot tell, which is not the same as no change. Read the
 two together: a change the count shows and the rate cannot resolve is one in
@@ -462,6 +463,20 @@ instructions only. How far apart they can be shows in the same range. Keying
 the quiet moves with SSE (8f9dafe) cut the instructions by 4.3% and the time
 by 0.3%, since each vector instruction does more, and generating captures
 first (376a2c5) cut the instructions by 1.3% and the time by 5.4%.
+
+The mispredicts are the one such cost the run can model. Cachegrind simulates
+a branch predictor beside the count, and the two columns move apart: a profile
+guided build of 961aaf2 ran 5.0% fewer instructions and 22.6% more mispredicts
+on the games suite, and timed level with the plain build. The predictor is
+cachegrind's own and cruder than a processor's, so the column says which way
+a change moved the branches that follow the data, not what a chip will miss;
+the bench at 961aaf2 reads 13.4 a node. The count repeats to within a few
+mispredicts, but the model reads branch addresses, so it moves with where the
+code lands, which the instructions do not. Twelve layouts of 961aaf2 spanned
+2.05%, and the script's second verdict calls a change within ±2.0% one a
+layout could have made. Table latency is in neither column: prefetching the
+child's bucket (8b879a8) ran 2.5% more instructions and 4.4% more mispredicts
+on the bench and measured 9.1% faster.
 
 Each pull request's count is read against its own base, so changes too small
 to notice one at a time can add up. The Instruction history workflow, run by

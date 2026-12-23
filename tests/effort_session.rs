@@ -11,12 +11,9 @@ mod report_command;
 /// four keeps hundreds of rows at this depth, and the switch is one whose
 /// rule acts at exactly these depths.
 ///
-/// Depth three, because the saving the test asks for shows there (2,784
-/// events off against 2,778 on). Since the pair term's refit at a ridge of
-/// 3e-7, the run with the rule off offers fewer events than the run with it
-/// on at every depth from four to eight. Every four rather than ten since
-/// the passed pawn squares were scored: at ten no recorded key was reached by
-/// one side alone, and at four two are.
+/// Depth three, because the saving the test asks for shows there and not at
+/// the depths just above it. Every four rather than ten, because at ten no
+/// recorded key was reached by one side alone.
 const ARGUMENTS: [&str; 6] = ["effort", "3", "every", "4", "off", "quiet_futility"];
 
 #[test]
@@ -182,6 +179,6 @@ fn a_switch_the_engine_does_not_have_is_refused() {
         .strip_prefix("unrecognised effort off: quiet_futilty (a switch is one of ")
         .and_then(|rest| rest.strip_suffix(')'))
         .unwrap_or_else(|| panic!("stderr: {printed}"));
-    assert_eq!(named.split(", ").count(), 15, "stderr: {printed}");
+    assert_eq!(named.split(", ").count(), 17, "stderr: {printed}");
     assert!(output.stdout.is_empty());
 }

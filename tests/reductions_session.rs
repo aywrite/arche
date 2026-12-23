@@ -41,9 +41,8 @@ fn the_reductions_argument_prints_a_header_rows_and_a_summary() {
             row
         );
         // the ledger records late moves only. Late is four moves searched
-        // where the reduction or the model decided, and one where quiet
-        // futility did, which is the rule at the depths under the model's
-        // floor of four
+        // from depth four, and one below it, where the shallow rules drop
+        // a quiet move after the node's first
         let depth: u8 = words[0].parse().unwrap();
         let index: usize = words[2].parse().unwrap();
         assert!(index >= if depth < 4 { 1 } else { 4 }, "row: {}", row);
