@@ -812,3 +812,29 @@ of these again without saying what is different this time.
   indexed by colour instead is 0.6% fewer instructions and leaves the mispredicts where
   they were; it is on `scratch/branchless-make`, untimed. The branches that remain test
   what the move is, and a mask costs more than guessing it.
+- Bounding the singular extension by ply: a node at or past twice the root depth asks no
+  singular test. Closed offline and never played. Measured at b74c3ce with a 16 MB table,
+  the longest chain to depth eleven is 6 singular extensions on the bench and 17 on the
+  games suite. The position with the 17 reaches ply 45 and has 73% of its last depth's
+  nodes at or past twice the root depth, and the next highest has 51%. The bound acts on
+  few trees: none of the bench's at depth eleven and one of eighteen at fourteen, and of
+  the games positions that finished in 12 million nodes, 3 of 90 at depth eleven, 5 of 84
+  at fourteen and 2 of 60 at sixteen. It never fires on the tactical and strategic suites
+  or on the games suite at 100,000 nodes. Over the trees it changed, the nodes to depth
+  eleven were 0.963 times the unbounded ones on the games suite, single positions running
+  from 0.91 to 1.04, and the bench's one tree at fourteen grew by 8%. A bound at one and a
+  half times the root depth, tried once beside it, changed 8 of the 90 and read 0.956 over
+  all of them. That is a different rule and has had no other reading.
+  The long chains are not where the extension costs most. To depth eleven it takes a
+  geometric mean 1.84 times the nodes of the switch off on the games suite (95 positions,
+  no cap) and 1.42 on the bench, for a deeper search. By count, 84% of the extra nodes on
+  the games suite are one position's, which spends 439 million on depth eleven against
+  0.2 million with the switch off. The six positions that blow up like that have most of
+  those nodes under three extensions or fewer and short of twice the root depth, so the
+  bound does not reach them. Three of the six blow up with the switch off too, and four
+  with aspiration off. Nearly all of those nodes are in zero windows on a mate score,
+  98% over the six positions against 0.15% of the bench: once a line finds a mate, each
+  other move is asked whether it does better than that mate, and in such a window no
+  shortcut, late move reduction or shallow rule applies at any depth below. Letting late
+  moves reduce there, the skip still off, took the four that finish depth eleven under 60
+  million nodes to 0.071 times their nodes. That is unplayed and is its own arm.
