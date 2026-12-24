@@ -195,7 +195,16 @@ const INITIAL_KEY: u64 = 2_340_980_257_093;
 /// (`MAX_PLY`), not the fifty move window the keys cover.
 const STACK_PLIES: usize = 256;
 const _: () = assert!(STACK_PLIES > crate::engine::MAX_PLY as usize + 1);
-const _: () = assert!(std::mem::size_of::<Position>() == 256);
+// four cache lines, and a fifth when the pair term keeps more than sixteen
+// lanes a sum
+const _: () = assert!(
+    std::mem::size_of::<Position>()
+        == if crate::eval::factors::RANK > 16 {
+            320
+        } else {
+            256
+        }
+);
 const _: () = assert!(u8::MAX as usize == HISTORY_PLIES - 1);
 
 const A1: u8 = 0;
@@ -500,7 +509,7 @@ impl fmt::Display for Unplayable {
     }
 }
 
-/// One position, 256 bytes aligned to a cache line: what `Board` holds a
+/// One position, a whole number of cache lines: what `Board` holds a
 /// slot of for each ply, and what the evaluation and the ordering read.
 ///
 /// `squares`, `king_squares`, `key`, `pawn_key`, `eval` and `checkers`
@@ -556,13 +565,13 @@ pub struct Position {
     pub(crate) pawn_key: u64,
 }
 
-/// The position stack with the keys before it, about 66 kilobytes. The
-/// current position is the slot at the ply, which the board derefs to; a make
-/// copies it into the next slot and plays the move there, and the unmake
-/// steps the ply back. The search makes and unmakes moves on the one board,
-/// and `pv_line_from` plays its line on a `detached` copy. Outside the crate
-/// the position is read through the accessors and moved on through
-/// `play_by_name`, which has no counterpart that takes a move back.
+/// The position stack with the keys before it, 66 kilobytes at 256 bytes a
+/// position. The current position is the slot at the ply, which the board
+/// derefs to; a make copies it into the next slot and plays the move there,
+/// and the unmake steps the ply back. The search makes and unmakes moves on
+/// the one board, and `pv_line_from` plays its line on a `detached` copy.
+/// Outside the crate the position is read through the accessors and moved on
+/// through `play_by_name`, which has no counterpart that takes a move back.
 #[derive(Clone)]
 pub struct Board {
     // the slot at the ply and those below it back to where the board was
@@ -1685,7 +1694,7 @@ impl Board {
 
     /// A copy of the board that holds the current position and the keys
     /// before it, and none of the positions below it. A whole clone copies
-    /// the stack, 64 KB, where this copies 256 bytes and the keys, and
+    /// the whole stack, where this copies one position and the keys, and
     /// allocates rather than moving a board through the stack.
     pub(crate) fn detached(&self) -> Detached {
         let mut board = Box::<Board>::new_uninit();
@@ -1703,23 +1712,25 @@ impl Board {
         }
     }
 
-    /// One slot of the stack copied into another, sixteen aligned loads and
-    /// stores. An assignment compiles to a call to `memmove`, since the
-    /// compiler cannot tell the two slots apart.
+    /// One slot of the stack copied into another by aligned loads and stores
+    /// of sixteen bytes, as many as a position holds. An assignment compiles
+    /// to a call to `memmove`, since the compiler cannot tell the two slots
+    /// apart.
     #[inline(always)]
     fn copy_slot(&mut self, from: usize, to: usize) {
         debug_assert!(from < STACK_PLIES && to < STACK_PLIES);
         #[cfg(target_arch = "x86_64")]
         // SAFETY: both callers reduce the indices modulo the stack's length,
-        // so both pointers fall inside the array, and a slot is 256 bytes
-        // aligned to 64, so each covers sixteen aligned lanes of it. Each
-        // lane is read before it is written.
+        // so both pointers fall inside the array, and a slot is aligned to
+        // 64 and so a multiple of it in size, so `LANES` aligned lanes cover
+        // it exactly. Each lane is read before it is written.
         unsafe {
             use std::arch::x86_64::__m128i;
+            const LANES: usize = std::mem::size_of::<Position>() / 16;
             let base = self.stack.as_mut_ptr();
             let src = base.add(from) as *const MaybeUninit<__m128i>;
             let dst = base.add(to) as *mut MaybeUninit<__m128i>;
-            for lane in 0..16 {
+            for lane in 0..LANES {
                 dst.add(lane).write(src.add(lane).read());
             }
         }

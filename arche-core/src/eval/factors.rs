@@ -21,34 +21,66 @@
 //! perspectives' `s`, and `D_w - D_b`, and the leaf reads one dot product
 //! where it read two.
 //!
+//! The fitted table scores a position and its left to right mirror apart. With
+//! [`AVERAGED`] on, the term is the mean of the two scores, which is a pair
+//! term of twice the rank and takes no refit. A feature's row is its own
+//! factors `q_i` with its mirror feature's `m_i` behind them, and
+//!
+//! ```text
+//!   <q_i, q_j> + <m_i, m_j>  =  <(q_i, m_i), (q_j, m_j)>
+//! ```
+//!
+//! so the sum over the pairs is the position's own sum plus its mirror's, and
+//! the diagonal follows the same way. The halving is left to the divide
+//! ([`DIVISOR`]). Scaling the rows by one over the square root of two would
+//! come to the same but for a rounding in every factor, so the rows are the
+//! fitted integers and the mean is exact until the one truncation at the end.
+//!
 //! At a `RANK` of 0 every array here has no length and [`Machine::score`]
-//! answers 0 before reading anything, so the term compiles away. The shipped
+//! answers 0 before reading anything, so the term compiles away. The fitted
 //! table is sixteen wide, so turning the term off takes an empty table in
-//! place of `factors16.rs` as well as the rank.
+//! place of `factors16.rs` as well as a `FITTED_RANK` of 0.
 
 use crate::misc::{Color, Piece};
 
-/// How many factors a feature has. 16 is the rank chosen on 2026-09-26
+/// Whether the term is averaged with its file mirror's. It holds whatever
+/// castling rights are left. With one left the mirror is not the same chess,
+/// but a term that read the rights would step by half the difference between
+/// the two scores (about 31 centipawns on average over the suites) on the
+/// move that gave the last right up, and the search would play for the step.
+pub(crate) const AVERAGED: bool = true;
+
+/// How many factors a feature is fitted with. 16 is the rank chosen on 2026-09-26
 /// against a cost bar fixed before it was measured: ranks 8, 16 and 32 cost
 /// 6.2%, 4.4% and 8.2% of the bench's nodes a second, and 16 bought the most
 /// held out loss for what it cost.
 #[cfg(not(feature = "machine-test"))]
-pub(crate) const RANK: usize = 16;
+const FITTED_RANK: usize = 16;
 
 /// The table's scale: a factor of `v` is stored as `v × Q`, so a product of
 /// two is `Q²` too large and the term divides by it. 128 is the largest power
-/// of two at which [`in_range`] holds for this table; the i32 sum of squares
-/// is what binds.
+/// of two at which [`in_range`] holds for the fitted table.
 #[cfg(not(feature = "machine-test"))]
 pub(crate) const Q: i64 = 128;
 
-/// The rank the tests run the term at, on the seeded table the
-/// `machine-test` feature swaps in.
+/// The rank of the seeded table the `machine-test` feature swaps in.
 #[cfg(feature = "machine-test")]
-pub(crate) const RANK: usize = 8;
+const FITTED_RANK: usize = 8;
 
 #[cfg(feature = "machine-test")]
 pub(crate) const Q: i64 = 64;
+
+/// How many lanes a feature's row has: the fitted factors, and its mirror's
+/// beside them when the term is averaged.
+pub(crate) const RANK: usize = if AVERAGED {
+    2 * FITTED_RANK
+} else {
+    FITTED_RANK
+};
+
+/// What the term divides by. The collapse gives twice the pairs, in units of
+/// `Q²`, and an averaged table sums two scores.
+pub(crate) const DIVISOR: i64 = if AVERAGED { 4 * Q * Q } else { 2 * Q * Q };
 
 /// Own and other side, six pieces, sixty four squares.
 pub(crate) const FEATURES: usize = 2 * 6 * 64;
@@ -60,24 +92,52 @@ const MOST_PIECES: usize = 32;
 /// sized to vanish with it rather than kept and read at rank 0.
 pub(crate) const LIVE: usize = (RANK != 0) as usize;
 
-/// Each feature's factors, at scale `Q`.
+/// Each feature's factors as they were fitted, at scale `Q`.
 #[cfg(not(feature = "machine-test"))]
-pub(crate) static FACTORS: [[i16; RANK]; FEATURES] = include!("factors16.rs");
+pub(super) static FITTED: [[i16; FITTED_RANK]; FEATURES] = include!("factors16.rs");
 
 #[cfg(feature = "machine-test")]
-pub(crate) static FACTORS: [[i16; RANK]; FEATURES] = seeded();
+pub(super) static FITTED: [[i16; FITTED_RANK]; FEATURES] = seeded();
+
+/// Each feature's row as the term reads it, built from the fitted table when
+/// this compiles.
+pub(crate) static FACTORS: [[i16; RANK]; FEATURES] = shipped();
+
+const fn shipped() -> [[i16; RANK]; FEATURES] {
+    let mut table = [[0; RANK]; FEATURES];
+    let mut feature = 0;
+    while feature != FEATURES {
+        let mut lane = 0;
+        while lane != RANK {
+            table[feature][lane] = if lane < FITTED_RANK {
+                FITTED[feature][lane]
+            } else {
+                FITTED[mirror(feature)][lane - FITTED_RANK]
+            };
+            lane += 1;
+        }
+        feature += 1;
+    }
+    table
+}
+
+/// The same piece on the square the file mirror puts it on. A feature's low
+/// three bits are its square's file.
+const fn mirror(feature: usize) -> usize {
+    feature ^ 7
+}
 
 /// A fixed table for the tests: every factor drawn from -96 to 96 by a linear
 /// congruential generator, which puts the term's spread near the fitted
 /// one's.
 #[cfg(feature = "machine-test")]
-const fn seeded() -> [[i16; RANK]; FEATURES] {
-    let mut table = [[0; RANK]; FEATURES];
+const fn seeded() -> [[i16; FITTED_RANK]; FEATURES] {
+    let mut table = [[0; FITTED_RANK]; FEATURES];
     let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
     let mut feature = 0;
     while feature != FEATURES {
         let mut lane = 0;
-        while lane != RANK {
+        while lane != FITTED_RANK {
             state = state
                 .wrapping_mul(6_364_136_223_846_793_005)
                 .wrapping_add(1_442_695_040_888_963_407);
@@ -152,24 +212,69 @@ const fn lane_bounds() -> [i64; RANK] {
     bounds
 }
 
+/// The most a perspective's `‖s‖` can reach: the sum of the 32 largest row
+/// lengths, each rounded up. A sum of vectors is no longer than their lengths
+/// added.
+const fn length_bound() -> i64 {
+    let mut top = [0_i64; MOST_PIECES];
+    let mut feature = 0;
+    while feature != FEATURES {
+        let mut squared = 0;
+        let mut lane = 0;
+        while lane != RANK {
+            let factor = FACTORS[feature][lane] as i64;
+            squared += factor * factor;
+            lane += 1;
+        }
+        let floor = squared.isqrt();
+        let length = if floor * floor == squared {
+            floor
+        } else {
+            floor + 1
+        };
+        // as in `lane_bounds`
+        if length > top[0] {
+            top[0] = length;
+            let mut at = 1;
+            while at != MOST_PIECES && top[at] < top[at - 1] {
+                top.swap(at, at - 1);
+                at += 1;
+            }
+        }
+        feature += 1;
+    }
+    let mut bound = 0;
+    let mut at = 0;
+    while at != MOST_PIECES {
+        bound += top[at];
+        at += 1;
+    }
+    bound
+}
+
 /// Whether no legal position can overflow the arithmetic: every lane of the
 /// two perspectives' sum and difference fits i16 (each is at most twice a
 /// perspective's lane), and a perspective's sum of squares fits i32. `D` fits
-/// with it, since `Σ_i q_i,r²` is at most `(Σ_i |q_i,r|)²` in every lane. The
-/// product of the sum and the difference is the difference of two sums of
-/// squares that each fit i32, so it fits i32 too, and so does `D_w - D_b`.
+/// with it, since the squares of the lengths add to at most the square of the
+/// lengths added. The product of the sum and the difference is the difference
+/// of two sums of squares that each fit i32, so it fits i32 too, and so does
+/// `D_w - D_b`.
+///
+/// The sum of squares is bounded by the rows' lengths rather than by the
+/// lanes' own bounds squared and added. The lanes take their 32 largest from
+/// different features, which reads 1.23 times what an i32 holds on the
+/// averaged table where the lengths read 0.67.
 const fn in_range() -> bool {
     let bounds = lane_bounds();
-    let mut squares = 0;
     let mut lane = 0;
     while lane != RANK {
         if 2 * bounds[lane] > i16::MAX as i64 {
             return false;
         }
-        squares += bounds[lane] * bounds[lane];
         lane += 1;
     }
-    squares <= i32::MAX as i64
+    let length = length_bound();
+    length * length <= i32::MAX as i64
 }
 
 const _: () = assert!(in_range(), "a legal position could overflow the factors");
@@ -318,13 +423,13 @@ impl Machine {
         let diagonal: i32 = self.diagonal.iter().sum();
         // truncated toward zero, so a mirrored position scores the exact
         // negation of its mirror
-        ((i64::from(squares) - i64::from(diagonal)) / (2 * Q * Q)) as i32
+        ((i64::from(squares) - i64::from(diagonal)) / DIVISOR) as i32
     }
 }
 
 #[cfg(test)]
 mod features {
-    use super::{Machine, RANK, feature};
+    use super::{Machine, RANK, feature, mirror};
     use crate::bench;
     use crate::board::{Board, fens};
     use crate::eval::{eval, pieces_of, suite_fens};
@@ -398,6 +503,25 @@ mod features {
                 }
                 board.undo_move();
                 assert_eq!(board.eval, root, "{} then {}", fen, play);
+            }
+        }
+    }
+
+    /// The mirror is the same piece of the same side, on the same rank of the
+    /// other wing.
+    #[test]
+    fn a_features_mirror_is_the_same_piece_across_the_board() {
+        for piece in Piece::PIECES {
+            for color in [Color::White, Color::Black] {
+                // b3 is 17 and g3 is 22
+                assert_eq!(
+                    mirror(feature(Color::White, 17, piece, color)),
+                    feature(Color::White, 22, piece, color)
+                );
+                assert_eq!(
+                    mirror(feature(Color::Black, 17, piece, color)),
+                    feature(Color::Black, 22, piece, color)
+                );
             }
         }
     }

@@ -519,7 +519,8 @@ slots would be read against the wrong weights, and is refused too.
 The line after that is `weights <n> <w0> <w1> ...`, the vector as the live
 tables hold it, so that nothing reading these rows transcribes psqt.rs.
 
-Then `factors <rank> <scale>`, and each row after it is
+Then `factors <rank> <scale>`, where an averaged term states the rank it runs
+at, twice the fitted one, and the fitted scale. Each row after it is
 `id eval phase n machine slot:coefficient... fen`, where `machine` is the pair
 term's score from the side to move. An engine built with the term off prints
 neither. Both ends of a row can hold spaces: a fen is six fields, and an id is
@@ -589,7 +590,8 @@ node count.
 ## The evaluation against its file mirror
 
 With no castling right left, a position and its left to right mirror are the
-same chess. The fitted tables do not know that, and this reads by how much:
+same chess. Nothing in a fitted table makes it score the two alike, and this
+reads how far apart they come:
 
 ```
 cargo test --release -p arche-core -- --nocapture the_file_mirror_readings
@@ -603,6 +605,9 @@ same reading of its mirror, white relative and in centipawns:
 reading              corr  share opposite  apart   mean   most
 pair term           0.334  0.334      681   1693   62.9  278.0
 ```
+
+Those are the fitted table's figures, which the command prints with `AVERAGED`
+off in `factors.rs`. The averaged term reads the same on both sides.
 
 `corr` is the correlation of the two over the positions. `share` is how much of
 the reading's variance is antisymmetric, half its difference from its mirror

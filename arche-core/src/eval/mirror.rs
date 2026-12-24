@@ -62,7 +62,7 @@ fn whole(board: &Board) -> i32 {
 /// What the pairs `keep` takes come to, in centipawns and not truncated, so
 /// that the families sum to the term.
 fn family(board: &Board, keep: impl Fn(Piece, Piece) -> bool) -> f64 {
-    pairs_of(board, keep) as f64 / (2 * factors::Q * factors::Q) as f64
+    pairs_of(board, keep) as f64 / factors::DIVISOR as f64
 }
 
 /// One line of the report: a reading of each position beside the same
@@ -144,15 +144,57 @@ fn the_file_mirror_readings_have_not_moved() {
         [
             "mirror positions 1705",
             "reading              corr  share opposite  apart   mean   most",
-            "evaluation          0.836  0.082      392   1690   63.3  278.0",
+            "evaluation          0.999  0.001       18    980    4.3   29.0",
             "without the term    0.998  0.001       26    980    4.3   29.0",
-            "pair term           0.334  0.334      681   1693   62.9  278.0",
-            "pawn with pawn      0.146  0.427      801   1694   47.1  211.0",
-            "king with pawn      0.113  0.447      787   1699   32.8  156.5",
-            "the rest            0.245  0.378      684   1703   55.1  271.0",
-            "kings left out      0.380  0.310      654   1701   57.7  278.0",
+            "pair term           1.000  0.000        0      0    0.0    0.0",
+            "pawn with pawn      1.000  0.000        0      0    0.0    0.0",
+            "king with pawn      1.000  0.000        0      0    0.0    0.0",
+            "the rest            1.000  0.000        0      0    0.0    0.0",
+            "kings left out      1.000  0.000        0      0    0.0    0.0",
         ]
     );
+}
+
+/// What the fitted table scores a position, before the divide: twice its pairs
+/// from white's side less twice them from black's.
+fn fitted(board: &Board) -> i64 {
+    let pieces: Vec<_> = pieces_of(board).collect();
+    let mut total = 0;
+    for (perspective, sign) in [(Color::White, 1), (Color::Black, -1)] {
+        let row = |&(index, piece, color): &(u8, Piece, Color)| {
+            &factors::FITTED[factors::feature(perspective, index, piece, color)]
+        };
+        for (at, one) in pieces.iter().enumerate() {
+            for other in &pieces[at + 1..] {
+                let pair = row(one).iter().zip(row(other));
+                total += sign
+                    * 2
+                    * pair
+                        .map(|(&a, &b)| i64::from(a) * i64::from(b))
+                        .sum::<i64>();
+            }
+        }
+    }
+    total
+}
+
+/// The averaged term is the mean of what the fitted table scores a position
+/// and its mirror, exactly but for the one truncation, on whichever table the
+/// build fitted.
+#[test]
+fn the_averaged_term_is_the_mean_of_the_two_fitted_scores() {
+    if !factors::AVERAGED {
+        return;
+    }
+    let mut apart = 0;
+    for (board, mirror) in suite_pairs() {
+        let (own, other) = (fitted(&board), fitted(&mirror));
+        apart += usize::from(own != other);
+        let mean = (own + other) / (4 * factors::Q * factors::Q);
+        assert_eq!(i64::from(term(&board)), mean, "{board}");
+        assert_eq!(term(&board), term(&mirror), "{board}");
+    }
+    assert!(apart > 1_000, "the fitted table read {apart} apart");
 }
 
 /// Worked by hand, since a mirror that kept the position would read every

@@ -367,6 +367,8 @@ fn the_clear_hash_button_empties_the_table() {
 /// to change its mind.
 const SHARP_MIDDLEGAME: &str = "r1b2rk1/ppp1qppp/4pn2/6N1/Qn1P4/2NBP3/PP3PPP/R3K2R w KQ - 9 12";
 
+const KIWIPETE: &str = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1";
+
 /// WAC.021 of the tactical suite. Its depth five fails low, its depth seven
 /// fails high, and its depth nine changes the root move and reports the new
 /// move as a floor first.
@@ -380,14 +382,14 @@ const WAC_021: &str = "5rk1/1b3p1p/pp3p2/3n1N2/1P6/P1qB1PP1/3Q3P/4R1K1 w - - 0 1
 fn the_move_a_swap_answers_with_opens_the_last_line_said() {
     // a node budget, so the cut falls on the same node on every machine.
     // It has to land after an iteration reports its floor and before that
-    // iteration ends: depth seven answers d3e2 and finishes at 43,270
-    // nodes, and depth eight reports d3e2 as a floor from 54,696 nodes on
-    // and finishes at 67,805. The floor names the move depth seven
+    // iteration ends: depth seven answers d3e2 and finishes at 36,075
+    // nodes, and depth eight reports d3e2 as a floor from 45,955 nodes on
+    // and finishes at 57,088. The floor names the move depth seven
     // answered, so the swap is to the same move. The budget moves with the
     // tree, in the commit that moved it
     let mut s = Session::start(&[]);
     s.say(&format!("position fen {}", SHARP_MIDDLEGAME));
-    s.say("go nodes 60000");
+    s.say("go nodes 50000");
     let answer = s.wait_for(|l| l.starts_with("bestmove"));
     let best = move_of(&answer);
     let info = s
@@ -425,14 +427,13 @@ fn line_opens_with(info: &str) -> &str {
     ignore = "pins a search made with the shipped factor table, which the test rank replaces"
 )]
 fn an_iteration_no_root_move_reached_answers_with_the_depth_before_it() {
-    // depth five of the sharp middlegame fails low three times as the window
-    // widens, and the first two ceilings name moves other than depth four's.
-    // The budget lands inside the third search, which has reached nothing
-    // above alpha by then, so depth four's move still answers and the last
-    // ceiling said names another
+    // depth five of kiwipete fails low, and its last ceiling, at 9,947 nodes,
+    // names a move other than depth four's. The budget lands inside the
+    // search after it, which has reached nothing above alpha by then and
+    // finishes at 18,559, so depth four's move still answers
     let mut s = Session::start(&[]);
-    s.say(&format!("position fen {}", SHARP_MIDDLEGAME));
-    s.say("go nodes 12000");
+    s.say(&format!("position fen {}", KIWIPETE));
+    s.say("go nodes 14000");
     let answer = s.wait_for(|l| l.starts_with("bestmove"));
     let best = move_of(&answer);
 
@@ -484,9 +485,9 @@ fn an_iteration_no_root_move_reached_answers_with_the_depth_before_it() {
         score_of(completed),
         "the last line moved the score the answering depth said"
     );
-    assert_eq!(nodes_of(total), 12000, "the last line is not the budget");
+    assert_eq!(nodes_of(total), 14000, "the last line is not the budget");
     assert!(
-        nodes_of(ceiling) < 12000,
+        nodes_of(ceiling) < 14000,
         "the ceiling already covered the whole search: {}",
         ceiling
     );

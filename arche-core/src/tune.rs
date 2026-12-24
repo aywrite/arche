@@ -196,10 +196,9 @@ impl Terms {
 /// with them; the index is pinned by hand beside it.
 fn machine_of(board: &Board) -> i32 {
     let difference = pairs_of(board, |_, _| true);
-    let scale = 2 * factors::Q * factors::Q;
     // toward zero, the way rust's `/` rounds, written out so this does not
     // lean on the engine's divide
-    let quotient = difference.abs() / scale;
+    let quotient = difference.abs() / factors::DIVISOR;
     (if difference < 0 { -quotient } else { quotient }) as i32
 }
 
