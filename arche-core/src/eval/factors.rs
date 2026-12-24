@@ -36,6 +36,19 @@
 //! come to the same but for a rounding in every factor, so the rows are the
 //! fitted integers and the mean is exact until the one truncation at the end.
 //!
+//! With [`TIED`] on, each row is instead the mean of its own factors and its
+//! mirror's, `t_i = (q_i + m_i) / 2`, at the fitted rank. Its pairs come to
+//!
+//! ```text
+//!   <t_i, t_j>  =  ( <q_i, q_j> + <m_i, m_j> + <q_i, m_j> + <m_i, q_j> ) / 4
+//! ```
+//!
+//! which is a different function. It gives the pairs half their averaged
+//! weight, and the other half goes to what each piece makes with the other's
+//! mirror. It costs what the fitted table costs. The two switches are apart,
+//! and with both on the average is taken of a table that is already its own
+//! mirror, so the tied term comes out at twice the lanes.
+//!
 //! At a `RANK` of 0 every array here has no length and [`Machine::score`]
 //! answers 0 before reading anything, so the term compiles away. The fitted
 //! table is sixteen wide, so turning the term off takes an empty table in
@@ -48,7 +61,11 @@ use crate::misc::{Color, Piece};
 /// but a term that read the rights would step by half the difference between
 /// the two scores (about 31 centipawns on average over the suites) on the
 /// move that gave the last right up, and the search would play for the step.
-pub(crate) const AVERAGED: bool = true;
+pub(crate) const AVERAGED: bool = false;
+
+/// Whether each feature's row is the mean of its own and its mirror's. As
+/// with [`AVERAGED`], whatever castling rights are left.
+pub(crate) const TIED: bool = true;
 
 /// How many factors a feature is fitted with. 16 is the rank chosen on 2026-09-26
 /// against a cost bar fixed before it was measured: ranks 8, 16 and 32 cost
@@ -110,15 +127,28 @@ const fn shipped() -> [[i16; RANK]; FEATURES] {
         let mut lane = 0;
         while lane != RANK {
             table[feature][lane] = if lane < FITTED_RANK {
-                FITTED[feature][lane]
+                factor(feature, lane)
             } else {
-                FITTED[mirror(feature)][lane - FITTED_RANK]
+                factor(mirror(feature), lane - FITTED_RANK)
             };
             lane += 1;
         }
         feature += 1;
     }
     table
+}
+
+/// One fitted factor, or with the table tied the mean of it and its mirror's,
+/// a half rounded to the even neighbour so that neither sign nor size is
+/// favoured. The unrounded sum at twice the scale would not fit the lanes.
+const fn factor(feature: usize, lane: usize) -> i16 {
+    let own = FITTED[feature][lane];
+    if !TIED {
+        return own;
+    }
+    let sum = own + FITTED[mirror(feature)][lane];
+    let half = sum >> 1;
+    half + (sum & half & 1)
 }
 
 /// The same piece on the square the file mirror puts it on. A feature's low

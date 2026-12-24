@@ -382,14 +382,14 @@ const WAC_021: &str = "5rk1/1b3p1p/pp3p2/3n1N2/1P6/P1qB1PP1/3Q3P/4R1K1 w - - 0 1
 fn the_move_a_swap_answers_with_opens_the_last_line_said() {
     // a node budget, so the cut falls on the same node on every machine.
     // It has to land after an iteration reports its floor and before that
-    // iteration ends: depth seven answers d3e2 and finishes at 36,075
-    // nodes, and depth eight reports d3e2 as a floor from 45,955 nodes on
-    // and finishes at 57,088. The floor names the move depth seven
+    // iteration ends: depth five answers a4d1 and finishes at 13,261
+    // nodes, and depth six reports a4d1 as a floor from 16,016 nodes on
+    // and says nothing more until 22,921. The floor names the move depth five
     // answered, so the swap is to the same move. The budget moves with the
     // tree, in the commit that moved it
     let mut s = Session::start(&[]);
     s.say(&format!("position fen {}", SHARP_MIDDLEGAME));
-    s.say("go nodes 50000");
+    s.say("go nodes 19000");
     let answer = s.wait_for(|l| l.starts_with("bestmove"));
     let best = move_of(&answer);
     let info = s
@@ -427,10 +427,10 @@ fn line_opens_with(info: &str) -> &str {
     ignore = "pins a search made with the shipped factor table, which the test rank replaces"
 )]
 fn an_iteration_no_root_move_reached_answers_with_the_depth_before_it() {
-    // depth five of kiwipete fails low, and its last ceiling, at 9,947 nodes,
+    // depth five of kiwipete fails low, and its last ceiling, at 11,094 nodes,
     // names a move other than depth four's. The budget lands inside the
     // search after it, which has reached nothing above alpha by then and
-    // finishes at 18,559, so depth four's move still answers
+    // finishes at 19,077, so depth four's move still answers
     let mut s = Session::start(&[]);
     s.say(&format!("position fen {}", KIWIPETE));
     s.say("go nodes 14000");

@@ -144,7 +144,7 @@ fn the_file_mirror_readings_have_not_moved() {
         [
             "mirror positions 1705",
             "reading              corr  share opposite  apart   mean   most",
-            "evaluation          0.999  0.001       18    980    4.3   29.0",
+            "evaluation          0.999  0.001       31    980    4.3   29.0",
             "without the term    0.998  0.001       26    980    4.3   29.0",
             "pair term           1.000  0.000        0      0    0.0    0.0",
             "pawn with pawn      1.000  0.000        0      0    0.0    0.0",
@@ -183,7 +183,7 @@ fn fitted(board: &Board) -> i64 {
 /// build fitted.
 #[test]
 fn the_averaged_term_is_the_mean_of_the_two_fitted_scores() {
-    if !factors::AVERAGED {
+    if !factors::AVERAGED || factors::TIED {
         return;
     }
     let mut apart = 0;
@@ -195,6 +195,34 @@ fn the_averaged_term_is_the_mean_of_the_two_fitted_scores() {
         assert_eq!(term(&board), term(&mirror), "{board}");
     }
     assert!(apart > 1_000, "the fitted table read {apart} apart");
+}
+
+/// A tied row is within the rounding of the mean of the two fitted rows, and a
+/// position and its mirror score the same on it.
+#[test]
+fn a_tied_row_is_the_mean_of_the_two_fitted_rows() {
+    if !factors::TIED {
+        return;
+    }
+    for piece in Piece::PIECES {
+        for side in [Color::White, Color::Black] {
+            for square in 0..64 {
+                let own = factors::feature(Color::White, square, piece, side);
+                let other = factors::feature(Color::White, square ^ 7, piece, side);
+                let fitted = factors::FITTED[own].iter().zip(&factors::FITTED[other]);
+                for (&tied, (&a, &b)) in factors::row(own).iter().zip(fitted) {
+                    let twice = i32::from(a) + i32::from(b);
+                    let off = 2 * i32::from(tied) - twice;
+                    assert_eq!(off.abs(), twice & 1, "{a} and {b} tied at {tied}");
+                    assert!(off == 0 || tied % 2 == 0, "{a} and {b} tied at {tied}");
+                }
+                assert_eq!(factors::row(own), factors::row(other));
+            }
+        }
+    }
+    for (board, mirror) in suite_pairs() {
+        assert_eq!(term(&board), term(&mirror), "{board}");
+    }
 }
 
 /// Worked by hand, since a mirror that kept the position would read every

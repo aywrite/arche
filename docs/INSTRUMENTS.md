@@ -607,7 +607,8 @@ pair term           0.334  0.334      681   1693   62.9  278.0
 ```
 
 Those are the fitted table's figures, which the command prints with `AVERAGED`
-off in `factors.rs`. The averaged term reads the same on both sides.
+and `TIED` both off in `factors.rs`. The tied term reads the same on both
+sides.
 
 `corr` is the correlation of the two over the positions. `share` is how much of
 the reading's variance is antisymmetric, half its difference from its mirror
