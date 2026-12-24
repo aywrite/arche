@@ -1968,6 +1968,49 @@ mod search {
         }
     }
 
+    /// The first move black searches here is answered by a mate. Quiet
+    /// futility dropped every quiet behind it, the defences among them, so
+    /// the node said it was mated and the table kept that. Under the
+    /// exemption it searches on until a move is not.
+    #[test]
+    fn a_node_that_dropped_its_defences_does_not_say_it_is_mated() {
+        let fen = "qn1kr2r/1pRbb3/pP2Q2p/P2pP1pP/3N1p2/3B4/3B1PP1/R5K1 b - - 1 1";
+        let asked = |config, depth| {
+            let board = Board::from_fen(fen).unwrap();
+            let mut e = AlphaBeta::with_config(board, 1 << 20, config);
+            let mut at = |alpha| match e.alpha_beta(
+                alpha,
+                alpha + 1,
+                depth,
+                true,
+                RootBounds::Neither,
+                None,
+            ) {
+                Ok(value) => value.score,
+                Err(_) => panic!("an unlimited search aborted"),
+            };
+            // an ordinary window, then the window a mate elsewhere would
+            // ask, which the entry the first stored answers
+            (at(0), at(-29_998))
+        };
+        let without = SearchConfig::without("mated_node_exemption")
+            .expect("a switch")
+            .config();
+        // at depth four the node has no table move and is searched at three,
+        // so the entry it stores is too shallow for the second question
+        for depth in 2..=4 {
+            let (ordinary, mating) = asked(without, depth);
+            assert_eq!(ordinary, -29_998, "at depth {depth}");
+            assert_eq!(mating == -29_998, depth < 4, "{mating} at depth {depth}");
+            let (ordinary, mating) = asked(SearchConfig::default(), depth);
+            assert!(
+                !crate::value::is_mate(ordinary),
+                "depth {depth} answered {ordinary}"
+            );
+            assert!(mating > -29_998, "depth {depth} answered {mating}");
+        }
+    }
+
     #[test]
     fn a_clock_that_runs_out_mid_deepening_still_answers_with_a_move() {
         // the one clock in the suite that is not already spent, so the only

@@ -17,6 +17,9 @@
 //! move. They stop a ply under the deep skip's floor, so a shallow rule
 //! and the deep skip never decide at one depth.
 //!
+//! No rule drops a move while every move the node has searched is answered
+//! by a mate (`exempt`).
+//!
 //! `Rules::reduces` and `decide_admitted` cover the rest. The late move
 //! reduction scouts a quiet move searched after the fourth, and a capture
 //! the swap prices as losing, with the exemptions `Admission::reduces`
@@ -219,8 +222,8 @@ impl Rules {
     /// Whether either shallow rule would drop every later quiet that
     /// neither gives check nor promotes: the half of `skips` that does not
     /// read the move. It stays true once true while alpha is short of a
-    /// mate, since the searched count and alpha only rise; the lazy quiet
-    /// ordering relies on that.
+    /// mate, since the searched count, alpha and the best score only rise;
+    /// the lazy quiet ordering relies on that.
     #[inline]
     pub(crate) fn shallow_active(&mut self, search: &Search, node: &Node) -> bool {
         self.shallow.active(search, &mut self.eval, node)
@@ -293,7 +296,8 @@ pub(crate) fn decide(search: &Search, node: &Node, rules: &mut Rules, m: &Play) 
 /// has a switch of its own.
 ///
 /// The exemptions are `Admission::reduces`'s without its depth and count
-/// floors, plus the material gate and a move that gives check. The first
+/// floors, plus the material gate, a move that gives check and a node
+/// whose every move so far is answered by a mate (`exempt`). The first
 /// move searched is exempt, because the loop reads a node with no legal
 /// move searched as mate or stalemate. A side with no piece but pawns is
 /// exempt for the reason `shortcuts` refuses it, which also means the
@@ -395,8 +399,8 @@ impl Shallow {
     ///
     /// The order of the tests is the cost order: the count before the
     /// margin, so a move the count drops needs no evaluation, and
-    /// `survives_shallow` last, since its slider probes cost more than
-    /// everything before them.
+    /// `survives_shallow` after both, since its slider probes cost more.
+    /// `exempt` is cheap and last, since almost no move dropped is spared.
     #[inline]
     fn skips(
         &mut self,
@@ -415,6 +419,7 @@ impl Shallow {
                 check.get_or_insert_with(|| search.board.check_info()),
                 m,
             )
+            && !exempt(search.config, node)
     }
 
     /// The half of `skips` that does not read the move.
@@ -423,6 +428,7 @@ impl Shallow {
         let searched = node.answer.searched;
         self.reached(searched, node.answer.alpha)
             && (searched >= self.count || self.under_alpha(search, eval, node.answer.alpha))
+            && !exempt(search.config, node)
     }
 
     #[inline]
@@ -443,6 +449,17 @@ impl Shallow {
             }
         }
     }
+}
+
+/// Whether no move may be dropped at this node yet, because every move it
+/// has searched is answered by a mate. A dropped move adds nothing to the
+/// answer, so a node that dropped the rest would say it is mated, and store
+/// it, with a defence unsearched. The best score only rises, so a node that
+/// has left this never comes back to it. Asked last, once a rule would drop
+/// the move, so the nodes that drop nothing never ask it.
+#[inline]
+fn exempt(config: &SearchConfig, node: &Node) -> bool {
+    config.mated_node_exemption && node.answer.only_mated()
 }
 
 /// Whether a quiet move survives the shallow rules however late it comes
@@ -573,6 +590,7 @@ pub(crate) fn decide_admitted(
     let eval = i64::from(eval_memo(search.board, &mut rules.eval));
     if search.config.late_move_pruning
         && under_skip_margin(node.depth, eval - i64::from(node.answer.beta))
+        && !exempt(search.config, node)
     {
         let info = rules.check.get_or_insert_with(|| search.board.check_info());
         return if search.board.gives_check_with(info, m) {
@@ -1220,6 +1238,39 @@ mod tests {
             ),
             Verdict::Scout(0)
         );
+    }
+
+    /// No rule drops a move while the node's best is a mate against it, and
+    /// each does once it is not: the shallow rules, the half of them the
+    /// lazy ordering asks, and the deep skip. A mate for the side to move is
+    /// no exemption, and with the switch off none is.
+    #[test]
+    fn a_node_whose_every_move_is_mated_drops_nothing() {
+        let on = SearchConfig {
+            mated_node_exemption: true,
+            ..both_shallow()
+        };
+        for (config, best, drops) in [
+            (on, -29_990, false),
+            (on, -29_000, true),
+            (on, -500, true),
+            (on, 29_990, true),
+            (both_shallow(), -29_990, true),
+        ] {
+            let s = Stand::new(fens::A_CAPTURE_AND_QUIETS, config);
+            let quiet = play_named(&s.board, "a4a5");
+            let (mut node, mut rules) = s.node(2, 9_999, 10_000);
+            node.answer.searched = PAST_THE_COUNT;
+            node.answer.hold(quiet, best);
+            assert_eq!(rules.skips(&s.search(), &node, &quiet), drops, "{best}");
+            assert_eq!(rules.shallow_active(&s.search(), &node), drops, "{best}");
+
+            let (mut node, mut rules) = s.node(DEEP_REDUCTION_MIN_DEPTH, 9_999, 10_000);
+            node.answer.searched = LATE_MOVE_THRESHOLD;
+            node.answer.hold(quiet, best);
+            let verdict = decide(&s.search(), &node, &mut rules, &quiet);
+            assert_eq!(verdict == Verdict::Skip, drops, "{best}: {verdict:?}");
+        }
     }
 
     /// The same bounds four ways, so what moves is the root bounds and

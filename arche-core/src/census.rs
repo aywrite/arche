@@ -718,10 +718,12 @@ mod tests {
 
     /// Some cuts are made by a move that was scouted shallower first, and
     /// their rows say so. The first move of a node never is, nor is any
-    /// move at a node too shallow to reduce at.
+    /// move at a node too shallow to reduce at. Such cuts are few, one in
+    /// fifty or a hundred of the late ones, so the search runs deep enough
+    /// to hold several.
     #[test]
     fn a_cut_says_whether_its_move_was_reduced() {
-        let report = run(&suite(), 5, 1, DEFAULT_CAP);
+        let report = run(&suite(), 7, 1, DEFAULT_CAP);
         let late: Vec<(u8, bool)> = report
             .rows
             .iter()

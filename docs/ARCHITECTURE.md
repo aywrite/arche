@@ -90,7 +90,8 @@ pieces.
   margin under beta that grows with depth. At depths one to three, below
   that floor, two rules drop a quiet move after the node's first: quiet
   futility, where the static evaluation plus a pawn a ply cannot reach
-  alpha, and a count, once the node has searched four moves a ply.
+  alpha, and a count, once the node has searched four moves a ply. None of
+  the three drops a move while every move searched is answered by a mate.
 - **ordering.rs**: The order moves are tried in. The transposition table's
   move first, then the captures the swap prices as winning or even, by
   what each wins with most valuable victim / least valuable attacker
