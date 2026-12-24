@@ -841,3 +841,22 @@ of these again without saying what is different this time.
   was nothing to save. The bench rose 11.4%, the games suite took 1.094 and 1.047 times the
   nodes to depths ten and twelve (standard error 0.042 and 0.041), and the tactical count
   went from 229 to 225. Commit 0039837 holds the code.
+- A null move verification search: from depth eight, a pass that clears beta answers only
+  where the node's own moves, searched to the pass's depth, clear it too. -6 ±6 over 6,000
+  games at 10+0.1 against ad3fd7f (sprt [-5, 0] unresolved at the cap, LLR -2.05), at level
+  time. It overrules 50 of 64,290 passes on the games suite. It was built for zugzwang,
+  which the null move guards against only for a side with nothing but pawns, and two
+  readings were taken. The first was 441 positions with one right move that leaves a side
+  with a minor in zugzwang, labelled by an exhaustive solver. They reach 195 distinct
+  zugzwangs, on which ad3fd7f finds the move later than with no null move in 19 and sooner
+  in 16. Where a rook wins against a lone minor it is 5 and 1 of 13. The null move also hid
+  the move in two of five studies to depth eighteen, and the check brought one back. The
+  second forced 18,709 null move cuts, one at a time, at nodes whose side has one minor and
+  no other piece, at root depth fourteen in self play endings. 287 moved the root's choice,
+  and by root they were 50 worse for the cut and 44 better, or 44 and 49, by whether the
+  search that valued them had the null move off or on. An earlier reading of the same cuts
+  at root depth eight on 90a454a had 8 harms and 19 gains. So the null move does miss
+  zugzwangs, and neither reading finds that it costs anything in play. Refusing the pass
+  with one minor and no other piece was read on the positions alone: it brought back neither
+  study, and in endings with locked pawns it was later in 5 and sooner in 1. Commit 7ace612
+  holds the code.

@@ -13,9 +13,9 @@ mod search {
     use crate::engine::{
         ASPIRATION_MIN_DEPTH, ASPIRATION_WIDTH, Aspiration, Decision,
         ITERATIVE_REDUCTION_MIN_DEPTH, Limits, MAX_PLY, NULL_MOVE_MIN_DEPTH, NULL_MOVE_REDUCTION,
-        NULL_MOVE_VERIFY_MIN_DEPTH, Play, RootBounds, SINGULAR_ENTRY_SLACK, SINGULAR_MARGIN,
-        SINGULAR_MIN_DEPTH, Score, ScoreBound, SearchConfig, SearchOutcome, SearchParameters,
-        SearchResult, TaintPolicy, Value, null_move_reduction,
+        Play, RootBounds, SINGULAR_ENTRY_SLACK, SINGULAR_MARGIN, SINGULAR_MIN_DEPTH, Score,
+        ScoreBound, SearchConfig, SearchOutcome, SearchParameters, SearchResult, TaintPolicy,
+        Value, null_move_reduction,
     };
     use crate::late_move::{
         DEEP_REDUCTION, DEEP_REDUCTION_MIN_DEPTH, LATE_MOVE_MIN_DEPTH, LATE_MOVE_REDUCTION,
@@ -2543,64 +2543,6 @@ mod search {
             value.score, beta,
             "a mate proved only through a pass answers beta and no more"
         );
-    }
-
-    /// Black has a knight and is in zugzwang: every move loses it or walks
-    /// into mate, and a pass keeps it. Beta is the evaluation, which a pass
-    /// clears. The verification search asks the moves, so the node fails
-    /// low at the depth it starts at, and still passes a ply under it.
-    #[test]
-    fn a_pass_the_moves_do_not_bear_out_does_not_answer() {
-        let holds_beta = |verified: bool, depth: u8| {
-            let mut e = AlphaBeta::with_config(
-                Board::from_fen("8/8/8/5K1k/5R2/8/7n/8 b - - 0 1").unwrap(),
-                TABLE_BYTES,
-                SearchConfig {
-                    null_move: true,
-                    null_move_verification: verified,
-                    ..SearchConfig::reference()
-                },
-            );
-            let beta = e.eval();
-            let Ok(value) = e.alpha_beta(beta - 1, beta, depth, true, RootBounds::Neither, None)
-            else {
-                panic!("nothing was armed to abort this search");
-            };
-            value.score >= beta
-        };
-        assert!(holds_beta(false, NULL_MOVE_VERIFY_MIN_DEPTH));
-        assert!(!holds_beta(true, NULL_MOVE_VERIFY_MIN_DEPTH));
-        assert!(holds_beta(true, NULL_MOVE_VERIFY_MIN_DEPTH - 1));
-    }
-
-    /// The same node with a floor at beta planted from the depth the check
-    /// is searched to. The table then answers the check before its shortcuts
-    /// are asked, and the flag that stands them down is not left for the
-    /// next node.
-    #[test]
-    fn a_check_the_table_answers_leaves_no_flag_behind() {
-        let mut e = passing(Board::from_fen("8/8/8/5K1k/5R2/8/7n/8 b - - 0 1").unwrap());
-        e.config.null_move_verification = true;
-        let beta = e.eval();
-        assert!(e.transpositions.record_cutoff(
-            &e.board,
-            play_named(&e.board, "h2f1"),
-            Value::clean(beta),
-            NULL_MOVE_VERIFY_MIN_DEPTH - 1 - NULL_MOVE_REDUCTION,
-            crate::transposition::NO_EVAL
-        ));
-        let Ok(value) = e.alpha_beta(
-            beta - 1,
-            beta,
-            NULL_MOVE_VERIFY_MIN_DEPTH,
-            true,
-            RootBounds::Neither,
-            None,
-        ) else {
-            panic!("nothing was armed to abort this search");
-        };
-        assert!(value.score >= beta, "the table did not answer the check");
-        assert!(!e.verifying);
     }
 
     /// Whether a score is one no search should answer: past anything the

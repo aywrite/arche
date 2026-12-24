@@ -299,10 +299,9 @@ against the two singles and the null, a pair says whether two rules' savings
 multiply, as rules on unrelated parts of the tree would, or whether the pair
 frees more or less than that. A keyword given twice is refused, so a pair is
 one word; the same switch twice and a third switch are refused too. Where one
-switch of a pair is only ever asked under the other (`adaptive_null_move` and
-`null_move_verification` under `null_move`; `queen_delta_margin` under
-`delta_margin`; `deep_reductions`, `late_move_pruning`,
-`losing_capture_reductions` and `reduction_table` under
+switch of a pair is only ever asked under the other (`adaptive_null_move` under
+`null_move`; `queen_delta_margin` under `delta_margin`; `deep_reductions`,
+`late_move_pruning`, `losing_capture_reductions` and `reduction_table` under
 `late_move_reductions`), the pair searches as many nodes as the outer
 single, position by position, which a test holds.
 
@@ -408,7 +407,7 @@ decision with that one decision inverted. Four kinds can be inverted:
 | kind | taken | inverted |
 | --- | --- | --- |
 | `reverse_futility` | the margin answered the node | the node does not answer from the margin, and the null move then gets its turn |
-| `null_move` | the pass cleared beta, and at depth eight and up the verification search did | the node goes on to its moves |
+| `null_move` | the pass cleared beta | the node goes on to its moves |
 | `skip` | a late quiet was passed over, by the margin at depth four and up or by a shallow rule below | the move is searched unreduced |
 | `trusted_scout` | a reduced scout of a late quiet came back at or below alpha (a losing capture's scout is not offered) | the move goes on to the probe and the proof, as if the scout had failed high |
 
