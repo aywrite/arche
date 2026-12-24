@@ -44,8 +44,8 @@ worth doing.
   with every weight held to the sign chess expects. That left a free passer on the seventh
   below one on the sixth in the ending, so its free path there is set by hand to the least
   that puts it level. Candidate, connected and backward
-  pawns, pawn islands, a rook behind the passer and the rule of the square are still
-  left out. The tuner is built ([INSTRUMENTS.md](INSTRUMENTS.md)), so a candidate term is one appended
+  pawns, pawn islands, a rook behind the passer and the rule of the square (played, under
+  Measured and rejected) are still left out. The tuner is built ([INSTRUMENTS.md](INSTRUMENTS.md)), so a candidate term is one appended
   column whose held-out loss can be read before there is engine code for it. Fitting on
   our own games does buy strength: four fits each passed an sprt bounded [0, 10] at
   10+0.1, the twelve tables at +54 ±13 over 2,000 games, the first mobility fit at +12 ±8
@@ -838,3 +838,16 @@ of these again without saying what is different this time.
   None of that reached the games. Re-ask only with a reason the lower bounds are worth
   less than they look, not with another way of ordering the ties. Branches
   `claude/review-deep-quiet-skip` and `claude/raised-bound-closest-move` hold the code.
+- An unstoppable passed pawn by the rule of the square: one count for a side with a passer
+  on the fourth to the seventh, nothing ahead of it, against a king and pawns alone with
+  the king too far from the queening square to catch it, the move allowed for. Played on
+  the free passer's 89 on the seventh at 250 in the ending, it read -1 ±8 over 2,000 games
+  at 10+0.1 against 6bf673b (sprt [0, 5] unresolved at the cap, LLR -1.16, pairs 17, 191,
+  600, 166, 26), so it is unresolved rather than rejected. It was left out because it is a
+  new term with a weight set by hand and showed no gain. The 250 is where the training loss
+  was least, and the selection games agreed at -0.000075 against a standard error of
+  0.000031, so this is another case where a better held out loss did not show in play. The
+  count fired in about 1% of the quiet rows of 6,200 games. It does not ask whether the
+  other side queens first, and of the 3,071 rows it fired in, the 43 with a rival passer
+  nearer to queening scored 0.42 for the side it credits. A re-ask should read that race.
+  Branch `claude/unstoppable-passer` holds the code.
