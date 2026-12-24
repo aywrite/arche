@@ -834,3 +834,10 @@ of these again without saying what is different this time.
   None of that reached the games. Re-ask only with a reason the lower bounds are worth
   less than they look, not with another way of ordering the ties. Branches
   `claude/review-deep-quiet-skip` and `claude/raised-bound-closest-move` hold the code.
+- Skipping the null move where the table entry holds the node under beta (a ceiling or an
+  exact score) from the depth the pass would be searched to or deeper. Measured offline
+  against ad3fd7f and not played. The skipped passes do fail, 94.9% of them on the bench
+  and 93.4% on the games suite, but they hold only 0.23% and 0.13% of the nodes, so there
+  was nothing to save. The bench rose 11.4%, the games suite took 1.094 and 1.047 times the
+  nodes to depths ten and twelve (standard error 0.042 and 0.041), and the tactical count
+  went from 229 to 225. Commit 0039837 holds the code.

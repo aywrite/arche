@@ -244,15 +244,6 @@ pub(crate) struct Floor {
     pub(crate) depth: u8,
 }
 
-/// What an entry says the position is worth at most, for the null move's
-/// gate: the score made relative to the root, and the depth it was searched
-/// to.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Ceiling {
-    pub(crate) score: Score,
-    pub(crate) depth: u8,
-}
-
 /// The entry a probe found, or none on a miss, handed back beside its
 /// answer for the node to read its static evaluation and its floor from.
 /// A node that reads neither (quiescence, or one the answer cut) drops it,
@@ -261,10 +252,6 @@ pub(crate) struct Ceiling {
 pub(crate) struct Found(Option<Pv>);
 
 impl Found {
-    /// What a miss hands back, for a test that asks a node's rules directly.
-    #[cfg(test)]
-    pub(crate) const NOTHING: Found = Found(None);
-
     /// The entry's static evaluation, or `NO_EVAL` where there is no entry
     /// or the entry holds none.
     #[inline(always)]
@@ -291,21 +278,6 @@ impl Found {
                 depth: pv.depth,
             }),
             Bound::Upper | Bound::Ordering => None,
-        }
-    }
-
-    /// The ceiling the entry puts over the position, where its bound is a
-    /// ceiling or the truth, or none on a miss or a floor. The score is made
-    /// relative to the root at `line_ply`.
-    #[inline(always)]
-    pub(crate) fn ceiling(self, line_ply: usize) -> Option<Ceiling> {
-        let pv = self.0?;
-        match pv.bound {
-            Bound::Exact | Bound::Upper => Some(Ceiling {
-                score: score_from_tt(pv.score, line_ply),
-                depth: pv.depth,
-            }),
-            Bound::Lower | Bound::Ordering => None,
         }
     }
 }
@@ -1606,25 +1578,6 @@ mod tests {
         assert!(table.record_ceiling(&board, play, Value::clean(-50), 6, super::NO_EVAL));
         let (_, found) = table.probe_for_ordering(&board);
         assert_eq!(found.floor(0), None);
-    }
-
-    /// The entry read as a ceiling: a ceiling or an exact score is one and a
-    /// floor is not, and a mate is counted from the root's ply.
-    #[test]
-    fn a_ceiling_is_read_from_a_ceiling_or_the_truth_and_never_a_floor() {
-        use super::Ceiling;
-        let mut table = TranspositionTable::with_capacity(4).expect("a table of a few buckets");
-        let board = crate::board::Board::new();
-        let play = Play::new(0, 1, None, None, false, false);
-        let read = |table: &TranspositionTable| table.probe_for_ordering(&board).1.ceiling(0);
-        assert_eq!(read(&table), None);
-        assert!(table.record_cutoff(&board, play, Value::clean(50), 5, super::NO_EVAL));
-        assert_eq!(read(&table), None);
-        assert!(table.record_ceiling(&board, play, Value::clean(-50), 6, super::NO_EVAL));
-        let ceiling = |score, depth| Some(Ceiling { score, depth });
-        assert_eq!(read(&table), ceiling(-50, 6));
-        assert!(table.record_best(&board, play, Value::clean(20), 7, super::NO_EVAL));
-        assert_eq!(read(&table), ceiling(20, 7));
     }
 
     #[test]
