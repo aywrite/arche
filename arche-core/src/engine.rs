@@ -601,6 +601,10 @@ search_config! {
     /// shallower as a late quiet is, by the table's amount alone. Rides on
     /// `late_move_reductions`.
     losing_capture_reductions: true,
+    /// Whether the late move reduction applies at a node with a mate score
+    /// at either bound, where every other shortcut stands down. Rides on
+    /// `late_move_reductions`.
+    mate_window_reductions: true,
     /// Whether a quiet move at depths one to three is dropped when the
     /// static evaluation plus a margin a ply cannot reach alpha.
     quiet_futility: true,
@@ -897,6 +901,7 @@ mod switches {
             ("late_move_reductions", "deep_reductions"),
             ("late_move_reductions", "late_move_pruning"),
             ("late_move_reductions", "losing_capture_reductions"),
+            ("late_move_reductions", "mate_window_reductions"),
             ("late_move_reductions", "reduction_table"),
         ] {
             assert_ne!(nodes(one(inner).config()), default, "{inner} did nothing");

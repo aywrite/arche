@@ -164,8 +164,9 @@ pub(crate) struct Search<'a> {
 /// the node has searched a move (the table's or the loop's first) and has
 /// a place left, since no rule acts on the first move searched. The node's
 /// facts, its alpha as it stands and its searched count are the engine's
-/// `Node`, handed to every call. Each half holds whether alpha is short of
-/// a mate, so the loop hands every rise of alpha to `raise`. The list is
+/// `Node`, handed to every call. Each half holds whether it acts at the
+/// alpha it was read at, which a mate score can change, so the loop hands
+/// every rise of alpha to `raise`. The list is
 /// not held, since the loop sorts it under the decision; the calls that
 /// read it are handed it.
 pub(crate) struct Rules {
@@ -200,8 +201,8 @@ impl Rules {
     }
 
     /// The rules at the node's alpha as it now stands: the loop hands
-    /// them every rise, since a rise into the mate window turns both rules
-    /// off.
+    /// them every rise, since a rise into the mate window turns the shallow
+    /// rules off, and the reduction too with `mate_window_reductions` off.
     #[inline]
     pub(crate) fn raise(&mut self, alpha: Score) {
         self.shallow.raise(alpha);
@@ -461,19 +462,23 @@ pub(crate) fn survives_shallow(board: &Position, info: &CheckInfo, m: &Play) -> 
 /// searched count and the move per move.
 struct Admission {
     /// The searched count from which the node admits a reduction while
-    /// alpha is short of a mate, or never.
+    /// alpha is one it reduces at, or never.
     from: usize,
-    /// `from` while alpha is short of a mate, else never.
+    /// `from` while alpha is short of a mate or `mates` is set, else never.
     reach: usize,
+    /// Whether a node with a mate score at either bound reduces as any
+    /// other does.
+    mates: bool,
     /// Whether a losing capture may be scouted as a quiet is.
     captures: bool,
 }
 
 fn admission(config: &SearchConfig, node: &Node) -> Admission {
+    let mates = config.mate_window_reductions;
     let admits = config.late_move_reductions
         && node.depth >= LATE_MOVE_MIN_DEPTH
         && !node.in_check
-        && !is_mate(node.answer.beta)
+        && (mates || !is_mate(node.answer.beta))
         && !node.answer.root_bounds.beta_is_roots();
     let from = if admits {
         LATE_MOVE_THRESHOLD
@@ -482,11 +487,12 @@ fn admission(config: &SearchConfig, node: &Node) -> Admission {
     };
     Admission {
         from,
-        reach: if is_mate(node.answer.alpha) {
+        reach: if !mates && is_mate(node.answer.alpha) {
             usize::MAX
         } else {
             from
         },
+        mates,
         captures: config.losing_capture_reductions,
     }
 }
@@ -498,7 +504,7 @@ impl Admission {
     fn admits(&self, node: &Node) -> bool {
         debug_assert_eq!(
             node.answer.searched >= self.reach,
-            node.answer.searched >= self.from && !is_mate(node.answer.alpha),
+            node.answer.searched >= self.from && (self.mates || !is_mate(node.answer.alpha)),
             "the held mate test"
         );
         node.answer.searched >= self.reach
@@ -506,7 +512,7 @@ impl Admission {
 
     /// The mate test on a risen alpha.
     fn raise(&mut self, alpha: Score) {
-        self.reach = if is_mate(alpha) {
+        self.reach = if !self.mates && is_mate(alpha) {
             usize::MAX
         } else {
             self.from
@@ -526,8 +532,15 @@ impl Admission {
     /// late quiet is. `losing` is the loop's word that the move stands in
     /// the order's losing band. A list too long for the inline buffer is
     /// ordered whole and has no such band, so no capture in it is reduced.
-    /// A side in check has evasions, not late moves. A scout a ply short of
-    /// a mate at either bound can only say no.
+    /// A side in check has evasions, not late moves.
+    ///
+    /// With `mate_window_reductions` on, a mate score at either bound is no
+    /// exemption. No shortcut, skip or shallow rule acts in such a window
+    /// and every node below inherits it, so without the reduction one
+    /// search at depth eight could cost millions of nodes. The price is a
+    /// mate the lost plies would have shown, on either side: the scout of a
+    /// mating move that misses it is trusted, and a defence can be credited
+    /// because the replies to it were reduced.
     ///
     /// A beta that is still the root's own bound stands the reduction down
     /// as a policy rather than a proof: that node's answer is what the root
@@ -556,6 +569,10 @@ impl Admission {
 /// a move that gives check, since checks measured as the scout's blind
 /// spot. The check test runs last because the slider probes cost more than
 /// everything before it.
+///
+/// A mate score at either bound leaves the skip out. Every evaluation
+/// stands the margin under a mating beta, and a side with a mate against
+/// it is not to drop its defences on an evaluation.
 pub(crate) fn decide_admitted(
     search: &Search,
     node: &Node,
@@ -573,6 +590,8 @@ pub(crate) fn decide_admitted(
     let eval = i64::from(eval_memo(search.board, &mut rules.eval));
     if search.config.late_move_pruning
         && under_skip_margin(node.depth, eval - i64::from(node.answer.beta))
+        && !is_mate(node.answer.alpha)
+        && !is_mate(node.answer.beta)
     {
         let info = rules.check.get_or_insert_with(|| search.board.check_info());
         return if search.board.gives_check_with(info, m) {
@@ -773,6 +792,15 @@ mod tests {
             ..pruning()
         }
     }
+
+    /// A mate at both bounds, for and against the side to move, and at
+    /// each bound alone.
+    const MATE_WINDOWS: [(Score, Score); 4] = [
+        (29_500, 29_501),
+        (-29_501, -29_500),
+        (-29_500, 100),
+        (-100, 29_500),
+    ];
 
     /// Both shallow rules on top of `pruning`, as the default has them.
     fn both_shallow() -> SearchConfig {
@@ -1220,6 +1248,62 @@ mod tests {
             ),
             Verdict::Scout(0)
         );
+    }
+
+    /// With its switch on the reduction applies whichever bound is a mate,
+    /// by the amount an ordinary window gives, the deeper scout's ply
+    /// included, and a node whose alpha rises to a mate goes on reducing.
+    #[test]
+    fn the_mate_window_reduces_with_its_switch_on() {
+        const DEPTH: u8 = DEEP_REDUCTION_MIN_DEPTH;
+        const INDEX: usize = DEEP_INDEX_FLOOR;
+        let config = SearchConfig {
+            mate_window_reductions: true,
+            ..deep_reducing()
+        };
+        let mut s = Stand::new(fens::A_CAPTURE_AND_QUIETS, config);
+        let quiet = play_named(&s.board, "a4a5");
+        let ordinary = s.verdict(&quiet, INDEX, DEPTH, -100, 100);
+        assert_eq!(ordinary, Verdict::Scout(DEEP_REDUCTION));
+        for (alpha, beta) in MATE_WINDOWS {
+            assert_eq!(
+                s.verdict(&quiet, INDEX, DEPTH, alpha, beta),
+                ordinary,
+                "({alpha}, {beta})"
+            );
+        }
+
+        let (mut node, mut rules) = s.node(DEPTH, -100, 100);
+        node.answer.searched = INDEX;
+        node.answer.alpha = -29_500;
+        rules.raise(node.answer.alpha);
+        assert!(rules.reduces(&node, &quiet, false));
+    }
+
+    /// The skip stays out of a mate window whichever bound is the mate.
+    /// The evaluation is one that skips the move in an ordinary window.
+    #[test]
+    fn the_mate_window_skips_nothing_with_the_reduction_on() {
+        const DEPTH: u8 = DEEP_REDUCTION_MIN_DEPTH;
+        let config = SearchConfig {
+            mate_window_reductions: true,
+            ..pruning()
+        };
+        let mut s = Stand::new(fens::A_CAPTURE_AND_QUIETS, config);
+        let quiet = play_named(&s.board, "a4a5");
+        assert_eq!(
+            s.verdict(&quiet, LATE_MOVE_THRESHOLD, DEPTH, 9_999, 10_000),
+            Verdict::Skip
+        );
+        for (alpha, beta) in MATE_WINDOWS.into_iter().chain([(-29_500, 10_000)]) {
+            assert!(
+                matches!(
+                    s.verdict(&quiet, LATE_MOVE_THRESHOLD, DEPTH, alpha, beta),
+                    Verdict::Scout(1..)
+                ),
+                "({alpha}, {beta})"
+            );
+        }
     }
 
     /// The same bounds four ways, so what moves is the root bounds and
