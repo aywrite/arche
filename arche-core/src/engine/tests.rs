@@ -2545,6 +2545,47 @@ mod search {
         );
     }
 
+    /// The position above, where a pass answers beta and the moves find the
+    /// mate, with a ceiling planted at the node. Only a ceiling under beta
+    /// from the depth the pass would be searched to (two here) stops the
+    /// pass, and only with the switch on.
+    #[test]
+    fn a_node_the_table_holds_under_beta_does_not_pass() {
+        let fen = "7k/5K1N/8/8/8/8/Q7/8 w - - 0 1";
+        const DEPTH: u8 = 5;
+        const PASS_DEPTH: u8 = DEPTH - 1 - NULL_MOVE_REDUCTION;
+        let answers_beta = |guard: bool, under: Score, depth: u8| {
+            let mut e = AlphaBeta::with_config(
+                Board::from_fen(fen).unwrap(),
+                TABLE_BYTES,
+                SearchConfig {
+                    null_move: true,
+                    null_move_table_guard: guard,
+                    ..SearchConfig::reference()
+                },
+            );
+            let beta = e.eval();
+            let play = play_named(&e.board, "a2b1");
+            assert!(e.transpositions.record_ceiling(
+                &e.board,
+                play,
+                Value::clean(beta - under),
+                depth,
+                crate::transposition::NO_EVAL
+            ));
+            let Ok(value) = e.alpha_beta(beta - 1, beta, DEPTH, true, RootBounds::Neither, None)
+            else {
+                panic!("nothing was armed to abort this search");
+            };
+            value.score == beta
+        };
+        assert!(!answers_beta(true, 1, PASS_DEPTH));
+        assert!(!answers_beta(true, 1, DEPTH - 1));
+        assert!(answers_beta(true, 1, PASS_DEPTH - 1), "a shallow ceiling");
+        assert!(answers_beta(true, 0, DEPTH - 1), "a ceiling at beta");
+        assert!(answers_beta(false, 1, DEPTH - 1), "the switch off");
+    }
+
     /// Whether a score is one no search should answer: past anything the
     /// material here could evaluate to, and short of a mate.
     fn neither_an_eval_nor_a_mate(score: Score) -> bool {
@@ -3392,6 +3433,7 @@ mod sampling {
     };
     use crate::recorder::{Sampled, Sampler, Window};
     use crate::residual::{Sample, Shortcut, sample_key};
+    use crate::transposition::Found;
     use pretty_assertions::assert_eq;
 
     const TABLE_BYTES: usize = 1024 * 1024;
@@ -3420,6 +3462,7 @@ mod sampling {
             false,
             true,
             RootBounds::Neither,
+            Found::NOTHING,
             &mut taint,
             &mut None,
         ) else {
@@ -3601,6 +3644,7 @@ mod sampling {
                 false,
                 true,
                 root_bounds,
+                Found::NOTHING,
                 &mut taint,
                 &mut None,
             ) else {
@@ -3633,6 +3677,7 @@ mod sampling {
             false,
             true,
             RootBounds::Neither,
+            Found::NOTHING,
             &mut taint,
             &mut None,
         ) else {
@@ -3664,6 +3709,7 @@ mod sampling {
             false,
             true,
             RootBounds::Neither,
+            Found::NOTHING,
             &mut taint,
             &mut None,
         ) else {
@@ -3695,6 +3741,7 @@ mod sampling {
             false,
             true,
             RootBounds::Neither,
+            Found::NOTHING,
             &mut taint,
             &mut eval,
         ) else {
@@ -4101,6 +4148,7 @@ mod reductions {
     use crate::play::Play;
     use crate::recorder::{Sampler, Window};
     use crate::reduction::{self, Scout};
+    use crate::transposition::Found;
     use crate::value::{Taint, Value};
     use pretty_assertions::assert_eq;
 
@@ -4250,6 +4298,7 @@ mod reductions {
                 false,
                 true,
                 RootBounds::Neither,
+                Found::NOTHING,
                 &mut Taint::default(),
                 &mut None,
             );

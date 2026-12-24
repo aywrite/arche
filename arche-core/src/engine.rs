@@ -592,6 +592,10 @@ search_config! {
     /// margin over beta rather than being the flat two. Rides on
     /// `null_move`, and changes no node's eligibility to pass.
     adaptive_null_move: true,
+    /// Whether a node whose table entry holds it under beta, from at least
+    /// the depth the pass would be searched to, goes without the pass. Rides
+    /// on `null_move`.
+    null_move_table_guard: true,
     /// Whether quiescence may skip a capture that leaves the standing eval
     /// a margin short of alpha with its piece counted as fully won.
     delta_margin: true,
@@ -909,6 +913,7 @@ mod switches {
             .collect();
         for (outer, inner) in [
             ("null_move", "adaptive_null_move"),
+            ("null_move", "null_move_table_guard"),
             ("delta_margin", "queen_delta_margin"),
             ("late_move_reductions", "deep_reductions"),
             ("late_move_reductions", "late_move_pruning"),
@@ -2257,13 +2262,17 @@ impl AlphaBeta {
     /// A `Some` answers the node. A pass that failed answers nothing but
     /// leaves whatever it read in the node's taint.
     ///
+    /// `found` is the node's table entry. A pass is not tried where the entry
+    /// holds the node under beta from the depth the pass would be searched to
+    /// or deeper (`pass_is_answered`).
+    ///
     /// `eval_memo` is filled wherever the gates passed and an evaluation
     /// was read, fired or not, so the move loop does not evaluate twice. It
     /// arrives filled where the node's table entry held the evaluation, and
     /// is then read rather than computed. Alpha is read only for the open
     /// window and by the instruments.
-    // two arguments past clippy's limit: the root bounds and the evaluation
-    // handed back to the loop.
+    // three arguments past clippy's limit: the root bounds, the table's
+    // entry and the evaluation handed back to the loop.
     #[allow(clippy::too_many_arguments)]
     fn shortcuts(
         &mut self,
@@ -2273,6 +2282,7 @@ impl AlphaBeta {
         in_check: bool,
         can_null: bool,
         root_bounds: RootBounds,
+        found: Found,
         taint: &mut Taint,
         eval_memo: &mut Option<Score>,
     ) -> Result<Option<Value>, Aborted> {
@@ -2336,8 +2346,10 @@ impl AlphaBeta {
         }
 
         // a zero window: the question is only whether a pass beats beta
-        if pass && eval >= beta {
-            let reduction = null_move_reduction(self.config, depth, eval - beta);
+        let reduction = (pass && eval >= beta)
+            .then(|| null_move_reduction(self.config, depth, eval - beta))
+            .filter(|reduction| !self.pass_is_answered(found, beta, depth - 1 - reduction));
+        if let Some(reduction) = reduction {
             self.ordering.passed(self.board.line_ply);
             // no prefetch: a pass copies the position and moves nothing, so
             // there is little of a make for the bucket to travel under
@@ -2387,6 +2399,20 @@ impl AlphaBeta {
             self.forced_answered(forced::Answered::Moves);
         }
         Ok(None)
+    }
+
+    /// Whether the table already says a pass searched to `pass_depth` would
+    /// not clear beta: the node's entry puts a ceiling under beta, from that
+    /// depth or deeper. The node was searched as deep and did not reach
+    /// beta, and outside zugzwang a pass is worth less than the best move.
+    /// The entry is read whatever its taint, since it answers nothing here:
+    /// a node refused its pass goes on to its moves.
+    #[inline(always)]
+    fn pass_is_answered(&self, found: Found, beta: Score, pass_depth: u8) -> bool {
+        self.config.null_move_table_guard
+            && found
+                .ceiling(self.board.line_ply)
+                .is_some_and(|ceiling| ceiling.depth >= pass_depth && ceiling.score < beta)
     }
 
     /// One child of a full width node, or nothing when the move is not
@@ -3106,6 +3132,7 @@ impl AlphaBeta {
             // would answer for the excluded move too
             can_null && excluded.is_none(),
             root_bounds,
+            found,
             &mut taint,
             &mut eval,
         )? {
