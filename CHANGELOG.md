@@ -2,6 +2,66 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.4.12] - 2026-12-24
+
+### Features
+
+- *(search)* Extend the late move reduction to losing captures [bench 11241651] [elo +13 ±8 (sprt [0, 5] passed, 3500 games, 10+0.1, vs 961aaf2)]
+- *(search)* Read best move stability over several depths in the soft line [bench 11241651] [elo +3 ±5 (sprt [0, 5] inconclusive, 6000 games, 10+0.1, vs 37ce8fc)]
+- *(search)* Add internal iterative reduction [bench 7739670] [elo +22 ±10 (sprt [0, 5] passed, 2000 games, 10+0.1, vs 6d6cae4)]
+- *(search)* Widen the delta margin for a captured queen [bench 7250807] [elo +3 ±8 (sprt [-10, 0] passed, 3000 games, 10+0.1, vs b74c3ce)]
+- *(eval)* Add a bishop and knight mate term from the king's distance to the right corner [elo -4 ±6 (sprt [-10, 0] inconclusive, 4000 games, 10+0.1, vs 17fb105)] [bench 7250807]
+- *(search)* Add an improving flag to the late move reduction [bench 7184147] [elo +4 ±6 (sprt [0, 5] inconclusive, 6000 games, 10+0.1, vs 17fb105)]
+
+### Bug Fixes
+
+- *(uci)* Refuse a perft depth that is not a number
+- *(board)* Name the fifty move counter in the printed board [bench 11241651]
+- *(search)* Answer beta when a null move finds a mate [elo -2 ±6 (sprt [-10, 0] passed, 4000 games, 10+0.1, vs 6d6cae4)] [bench 11241651]
+- *(search)* Let stop and the clock end the first depth [bench 7739763]
+- *(eval)* Raise the endgame value of a free passed pawn on the seventh [bench 7901263] [elo +4 ±8 (sprt [-10, 0] passed, 3000 games, 10+0.1, vs 17fb105)]
+
+### Performance
+
+- *(search)* Prefetch the child's transposition bucket before the move is made, on a guessed key [bench 9312660] [speed +9.1% (bench nps, 95% interval +7.8% to +10.1%, 40 interleaved rounds over shuffled layouts vs 961aaf2)] [elo +16 ±8 (sprt [0, 5] passed, 3000 games, 10+0.1, vs 961aaf2)]
+- *(search)* Place each capture by its rank instead of insertion sorting the keys [bench 9312660] [speed -1.4% (bench nps, 95% interval -7.3% to +5.8%, 15 interleaved rounds over shuffled layouts vs 961aaf2)] [elo not measured]
+- *(search)* Find the least quiet key's place in the same pass as the key [bench 11241651] [speed +0.3% (bench nps, 95% interval -8.1% to +9.7%, 15 interleaved rounds over shuffled layouts vs 272b8ee)]
+- *(search)* Place one or two captures by a fixed set of compares [bench 11241651] [speed +0.2% (bench nps, 95% interval -0.6% to +1.0%, 15 interleaved rounds over shuffled layouts vs 37ce8fc)]
+
+### Refactor
+
+- *(board)* Walk bitboards with a squares iterator [bench 11241651]
+- *(search)* Generate the search switches from one list with a macro [bench 11241651]
+- *(eval)* Count the passed pawns from the passer set [bench 11241651]
+- *(board)* Read the generator's pawn captures through pawn_attacks [bench 11241651]
+
+### Development
+
+- *(lint)* Answer three clippy lints Rust 1.100 adds
+- *(deps)* Update serde_json past three advisories and the yanked serde crates
+- *(bench)* Count mispredicted branches beside the instructions in instructions.py
+- *(docs)* Point the draw knowledge entry at the rejected endgame scaling
+- *(docs)* Say what a pull request description leaves out
+- *(docs)* Name the prefetch commit by its id on master
+- *(docs)* List four ways of making or skipping a move cheaper as rejected or not built
+- *(search)* Cover untested search records and correct stale docs and comments
+- *(search)* Delete the attention model's fitting script
+- *(ci)* Publish the calibrated rating when a rung of the ladder failed
+- *(ci)* Fail the per commit bench check when its range cannot be read
+- *(bench)* Let layouts.sh reuse a directory its own failed run left
+- *(bench)* Report games whose engines match neither side of a speed reading
+- *(bench)* Use the recorder's header and depth helpers in the reductions report
+- *(docs)* Record the rejected correction history keyed by the pair term
+- *(ci)* Acknowledge the bench 006239b states
+- *(bench)* Move the promotions pin the null move fix changed [bench 7739763] [elo not measured]
+- *(ci)* Add a candidate clock to the Strength workflow for time odds matches
+- *(docs)* Record the raised fail soft upper bound as rejected in two forms
+- *(deps)* Bump the mache actions to v0.9.0
+- *(ci)* Carry the opening of a sequential test from one Strength run to the next
+- *(ci)* Name the two sides of a time odds match apart
+- *(docs)* Record how the rejected endgame scaling reads on endings with a known result
+- *(docs)* Record the unstoppable passed pawn count as unresolved
+
 ## [0.4.11] - 2026-11-14
 
 ### Development
