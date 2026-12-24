@@ -114,7 +114,7 @@ pub(crate) const SCORED: bool = {
 
 /// The king distance between two squares: the more of the rank and file
 /// steps between them.
-const fn steps(a: usize, b: usize) -> u8 {
+pub(super) const fn steps(a: usize, b: usize) -> u8 {
     let files = (a % 8).abs_diff(b % 8);
     let ranks = (a / 8).abs_diff(b / 8);
     (if files > ranks { files } else { ranks }) as u8

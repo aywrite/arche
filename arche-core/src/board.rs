@@ -218,7 +218,7 @@ const H8: u8 = 63;
 
 /// The light squares: a square is light when its file and rank sum to an
 /// odd number.
-const LIGHT_SQUARES: u64 = 0x55AA_55AA_55AA_55AA;
+pub(crate) const LIGHT_SQUARES: u64 = 0x55AA_55AA_55AA_55AA;
 
 pub(crate) static ZOBRIST: Zobrist = Zobrist::TABLE;
 

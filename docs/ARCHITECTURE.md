@@ -187,6 +187,9 @@ pieces.
     not remembered, for mobility's reason.
   - **tempo.rs**: A weight for the side to move, tapered like the rest, so
     the same position scores differently by whose turn it is.
+  - **bishop_knight.rs**: Which corners to drive a bare king to when mating
+    with a bishop and a knight, and how near the mating king stands. Read in
+    that ending alone, and outside the terms the tuner fits.
 - **psqt.rs**: The piece square tables. Every piece has a second table
   for the endgame; both phases are packed into one integer so the taper
   costs one multiply.
