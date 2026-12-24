@@ -12,6 +12,7 @@
 //! weights, and its memo's key and table width where it has one. Mobility and
 //! the king attack zone are weighed here, in one shared walk.
 
+mod bishop_knight;
 mod cache;
 pub(crate) mod factors;
 mod king_attack;
@@ -311,15 +312,34 @@ impl Memo for Caches {
 /// the walk out for a zero weight, so at a constant false the walk neither
 /// counts nor weighs the ring.
 ///
-/// Material that cannot mate reads zero before any of it, which is why
-/// `tune::run` turns such a position away rather than fitting it. The check
-/// sits here rather than at the node because the late move gate, the
-/// tuner's walk and the instruments all read this function.
+/// Material that cannot mate reads zero before any of it, and the bishop and
+/// knight mate has a term added after it, in [`minors_alone`]. Neither is a
+/// sum over the weights, so `tune::run` turns such positions away. The checks
+/// sit here rather than at the node because the late move gate, the tuner's
+/// walk and the instruments all read this function.
 #[inline]
 fn sum(board: &Position, memo: &mut impl Memo) -> Score {
+    if board.pawns() | board.rooks() | board.queens() == 0 {
+        return minors_alone(board);
+    }
+    terms(board, memo)
+}
+
+/// The score where neither side has anything but minors. Out of line, so that
+/// every other leaf pays one test for it: written into the sum, the bishop
+/// and knight term cost the bench 3.6% more instructions at the same nodes.
+#[cold]
+#[inline(never)]
+fn minors_alone(board: &Position) -> Score {
     if board.drawn_by_material() {
         return 0;
     }
+    linear(board) + (board.active_color.sign() * bishop_knight::fold(board)) as Score
+}
+
+/// The sum the tuner's rows state.
+#[inline(always)]
+fn terms(board: &Position, memo: &mut impl Memo) -> Score {
     // probed before the walk, where llvm had held the tables across it
     let tables = memo.tables(board);
     let walk =
@@ -395,6 +415,12 @@ fn attack_score<const KINDS: u8, const RING: bool>(board: &Position, color: Colo
         }
     }
     packed
+}
+
+/// The score as the dot product of the weights that a tuner row states, before
+/// anything [`sum`] does besides.
+pub(crate) fn linear(board: &Position) -> Score {
+    terms(board, &mut NoMemo)
 }
 
 /// The score with the shelter and the pawn structure computed every time, for

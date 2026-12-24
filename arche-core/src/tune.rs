@@ -10,11 +10,11 @@
 //! as a constant. This module writes the coefficients down and
 //! `scripts/tune.py` fits them.
 //!
-//! The other place the evaluation is not linear is material that cannot mate,
-//! which `eval` answers with a hard zero. `run` turns those positions away
-//! and counts them in the header, and `scripts/tune.py` refuses a header
-//! without the count, since an extraction printed before the rule holds rows
-//! the rule would have dropped.
+//! The other place the evaluation is not linear is two endings. Material that
+//! cannot mate is a hard zero, and the bishop and knight mate is adjusted after
+//! the sum. `run` turns those positions away and counts them in the header, and
+//! `scripts/tune.py` refuses a header without the counts, since an extraction
+//! printed before the rules holds rows they would have dropped.
 //!
 //! The engine states the coefficients and never the arithmetic, so the tuner
 //! carries no second implementation of the evaluation. [`reconstruct`] states
@@ -330,6 +330,9 @@ pub struct Report {
     /// flag, because a row kept for the record is a row a later fit reads by
     /// accident.
     pub drawn: usize,
+    /// The evaluation adjusted the sum over the weights for the ending
+    /// (`eval::linear`). Turned away for the same reason.
+    pub adjusted: usize,
     pub rows: Vec<Row>,
 }
 
@@ -344,6 +347,7 @@ pub fn run(positions: &[Position], suite: Option<&str>) -> Report {
         in_check: 0,
         unsettled: 0,
         drawn: 0,
+        adjusted: 0,
         rows: Vec::new(),
     };
     for position in positions {
@@ -359,6 +363,10 @@ pub fn run(positions: &[Position], suite: Option<&str>) -> Report {
         // `eval` answers a hard zero while the coefficients state the pieces
         if board.drawn_by_material() {
             report.drawn += 1;
+            continue;
+        }
+        if eval::eval(&board) != eval::linear(&board) {
+            report.adjusted += 1;
             continue;
         }
         let terms = Terms::of(&board);
@@ -411,11 +419,12 @@ impl fmt::Display for Report {
         }
         writeln!(
             f,
-            " positions {} in_check {} unsettled {} drawn {} kept {}",
+            " positions {} in_check {} unsettled {} drawn {} adjusted {} kept {}",
             self.positions,
             self.in_check,
             self.unsettled,
             self.drawn,
+            self.adjusted,
             self.rows.len(),
         )?;
         write!(
@@ -562,10 +571,10 @@ mod tests {
         for fen in fens {
             let mut board = Board::from_fen(&fen).unwrap_or_else(|e| panic!("{}: {}", fen, e));
             let ours = Terms::of(&board);
-            assert_eq!(reconstruct(&ours), eval::eval(&board), "{}", fen);
+            assert_eq!(reconstruct(&ours), eval::linear(&board), "{}", fen);
             board.active_color = !board.active_color;
             let theirs = Terms::of(&board);
-            assert_eq!(reconstruct(&theirs), eval::eval(&board), "{}", fen);
+            assert_eq!(reconstruct(&theirs), eval::linear(&board), "{}", fen);
             let handed: Vec<(u16, i32)> = ours
                 .coefficients
                 .iter()
@@ -940,7 +949,23 @@ mod tests {
         assert_eq!((kept.drawn, kept.rows.len()), (0, 1));
     }
 
-    /// Why the position above has to be turned away: the evaluation answers
+    /// The bishop and knight mate is counted and not kept, and the same pieces
+    /// with a pawn beside them are kept.
+    #[test]
+    fn a_position_whose_sum_is_adjusted_is_turned_away_and_counted() {
+        for (fen, adjusted) in [
+            ("8/8/8/3k4/8/8/8/1N2KB2 w - - 0 1", 1),
+            ("8/8/8/3k4/8/8/P7/1N2KB2 w - - 0 1", 0),
+        ] {
+            let report = run(&one_position(fen), None);
+            assert_eq!(
+                (report.adjusted, report.rows.len()),
+                (adjusted, 1 - adjusted)
+            );
+        }
+    }
+
+    /// Why the drawn position has to be turned away: the evaluation answers
     /// zero and the coefficients still state the knight, so the identity the
     /// run asserts on every kept row does not hold there.
     #[test]
@@ -956,18 +981,19 @@ mod tests {
         let report = run(&positions, None);
         assert_eq!(report.positions, positions.len());
         assert_eq!(
-            report.in_check + report.unsettled + report.drawn + report.rows.len(),
+            report.in_check + report.unsettled + report.drawn + report.adjusted + report.rows.len(),
             positions.len()
         );
         assert!(!report.rows.is_empty(), "the filter kept nothing");
         let text = report.to_string();
         assert!(
             text.starts_with(&format!(
-                "terms positions {} in_check {} unsettled {} drawn {} kept {}\n",
+                "terms positions {} in_check {} unsettled {} drawn {} adjusted {} kept {}\n",
                 report.positions,
                 report.in_check,
                 report.unsettled,
                 report.drawn,
+                report.adjusted,
                 report.rows.len()
             )),
             "{}",
@@ -1055,6 +1081,7 @@ mod tests {
             in_check: 0,
             unsettled: 0,
             drawn: 0,
+            adjusted: 0,
             rows: vec![Row {
                 id: spaced.id.clone(),
                 eval: eval::eval(&board),
