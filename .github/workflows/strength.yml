@@ -156,7 +156,9 @@ jobs:
     outputs:
       baseline_name: ${{ steps.baseline.outputs.name }}
       baseline_sha: ${{ steps.baseline.outputs.sha }}
-      candidate_name: ${{ steps.candidate.outputs.name }}
+      # a time odds match gives one ref twice, and the games are read back by
+      # name, so the two sides cannot share one
+      candidate_name: ${{ steps.candidate.outputs.name == steps.baseline.outputs.name && format('{0}-candidate', steps.candidate.outputs.name) || steps.candidate.outputs.name }}
       candidate_sha: ${{ steps.candidate.outputs.sha }}
       shards: ${{ steps.plan.outputs.shards }}
       count: ${{ steps.plan.outputs.count }}

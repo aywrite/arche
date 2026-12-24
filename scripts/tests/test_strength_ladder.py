@@ -139,6 +139,12 @@ def test_a_batch_hands_on_the_opening_it_ended_at():
     assert 'echo "next_opening: ${NEXT_OPENING' in written[0]["run"]
 
 
+def test_the_two_sides_never_share_a_name():
+    name = workflow(STRENGTH)["jobs"]["resolve"]["outputs"]["candidate_name"]
+    assert "steps.candidate.outputs.name == steps.baseline.outputs.name" in name
+    assert "format('{0}-candidate', steps.candidate.outputs.name)" in name
+
+
 def test_a_run_is_refused_above_the_stages_there_are():
     strength = workflow(STRENGTH)
     ladder = stages(strength["jobs"])
