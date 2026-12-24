@@ -812,3 +812,19 @@ of these again without saying what is different this time.
   indexed by colour instead is 0.6% fewer instructions and leaves the mispredicts where
   they were; it is on `scratch/branchless-make`, untimed. The branches that remain test
   what the move is, and a mask costs more than guessing it.
+- Raising the fail soft upper bound to alpha at a node or a capture search that pruned a
+  move, for the returned score and the stored one. A pruned move was judged unable to beat
+  alpha and nothing tighter, so a bound under alpha claims more than is known. Played in
+  two forms against b74c3ce at 10+0.1, each an sprt [0, 5] stopped by its registered
+  futility rule (a first batch at or below -10) and not by a bound, at level time. The
+  bound alone read -13 ±21 on its first batch and -7 ±15 over the 1,000 games played
+  before the run was cancelled (LLR -0.83). It left 31.0% of the bench's failed moves tied
+  with the closest so far, so the move stored with the bound was often the first tried.
+  The second form carried the best score of the moves searched beside the bound, to rank
+  failed moves and nothing else, which cut the ties to 5.8%, and it read -20 ±21 over 500
+  games (LLR -0.93). So the ties do not look like what cost the first. Offline both looked
+  better than master: the strategic suite went from 104,462 to 105,422 and 105,331, the
+  tactical count from 229 to 229 and 233, and the bench at depth 14 fell 3.2% and 12.3%.
+  None of that reached the games. Re-ask only with a reason the lower bounds are worth
+  less than they look, not with another way of ordering the ties. Branches
+  `claude/review-deep-quiet-skip` and `claude/raised-bound-closest-move` hold the code.
