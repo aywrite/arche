@@ -75,6 +75,12 @@ const NULL_MOVE_EVAL_UNIT: Score = 200;
 // The most plies the margin alone may add. Past three the pass proves
 // almost nothing, whatever the margin says.
 const NULL_MOVE_EVAL_CAP: u8 = 3;
+// The shallowest node whose pass is checked by a search of the node's own
+// moves before it answers. A choice among six, eight and ten on 148 zugzwang
+// positions and a few studies, which hardly tell them apart: six was the
+// soonest in one study and a ply late in three positions, and ten was the
+// latest in that study.
+const NULL_MOVE_VERIFY_MIN_DEPTH: u8 = 8;
 // How far short of alpha a capture may leave the standing eval, with the
 // captured piece counted as fully won, and still be searched in
 // quiescence. The conventional figure for conventional piece values.
@@ -592,6 +598,10 @@ search_config! {
     /// margin over beta rather than being the flat two. Rides on
     /// `null_move`, and changes no node's eligibility to pass.
     adaptive_null_move: true,
+    /// Whether a pass that clears beta at a deep node has to be borne out by
+    /// a search of the node's moves to the same depth before it answers: the
+    /// verification search, for zugzwang. Rides on `null_move`.
+    null_move_verification: true,
     /// Whether quiescence may skip a capture that leaves the standing eval
     /// a margin short of alpha with its piece counted as fully won.
     delta_margin: true,
@@ -929,6 +939,27 @@ mod switches {
         }
     }
 
+    /// The same of the verification search, which no search as shallow as
+    /// that one asks for, on the suite's rook endings alone.
+    #[test]
+    fn the_verification_search_is_asked_only_under_the_pass() {
+        let mut positions = crate::bench::positions();
+        positions.retain(|p| ["lucena", "philidor"].contains(&p.id.as_str()));
+        assert_eq!(positions.len(), 2);
+        let nodes = |config| {
+            crate::bench::run_suite(&positions, 11, crate::bench::TABLE_BYTES, config)
+                .positions
+                .iter()
+                .map(|p| p.nodes)
+                .collect::<Vec<u64>>()
+        };
+        let one = |name| SearchConfig::without(name).expect(name);
+        let (outer, inner) = (one("null_move"), one("null_move_verification"));
+        assert_ne!(nodes(inner.config()), nodes(SearchConfig::default()));
+        let pair = outer.and(inner).expect("a pair");
+        assert_eq!(nodes(pair.config()), nodes(outer.config()));
+    }
+
     /// The same switch twice is the single run under a pair's name, and a
     /// third switch is more than a pair.
     #[test]
@@ -1262,6 +1293,9 @@ pub struct AlphaBeta {
     config: SearchConfig,
     nodes: u64,
     transpositions: TranspositionTable,
+    /// Set for the one node a verification search opens at, whose shortcuts
+    /// then stand down: see `pass_is_borne_out`.
+    verifying: bool,
     ghi: GhiCounters,
     selective_depth: u8,
     // search state
@@ -1385,6 +1419,7 @@ impl AlphaBeta {
             config,
             nodes: 0,
             transpositions,
+            verifying: false,
             ghi: GhiCounters::default(),
             selective_depth: 0,
             limits: Limits::unlimited(),
@@ -2254,8 +2289,12 @@ impl AlphaBeta {
     /// rules still read the root bounds alone: exempting every open window
     /// from them as well measured a loss.
     ///
-    /// A `Some` answers the node. A pass that failed answers nothing but
-    /// leaves whatever it read in the node's taint.
+    /// The third gate leaves out a side with a piece, which can be in
+    /// zugzwang too. So a pass that clears beta at a deep node answers only
+    /// where `pass_is_borne_out`.
+    ///
+    /// A `Some` answers the node. A pass that failed, or was not borne out,
+    /// answers nothing but leaves whatever it read in the node's taint.
     ///
     /// `eval_memo` is filled wherever the gates passed and an evaluation
     /// was read, fired or not, so the move loop does not evaluate twice. It
@@ -2276,6 +2315,11 @@ impl AlphaBeta {
         taint: &mut Taint,
         eval_memo: &mut Option<Score>,
     ) -> Result<Option<Value>, Aborted> {
+        // the node a verification search opens at is asked for its moves, and
+        // both shortcuts would answer it without them
+        if std::mem::take(&mut self.verifying) {
+            return Ok(None);
+        }
         let margin = self.config.reverse_futility && depth <= REVERSE_FUTILITY_MAX_DEPTH;
         // no pass directly under a pass, or the search would answer a
         // position from a line neither side moved in. The eval gate below
@@ -2351,8 +2395,9 @@ impl AlphaBeta {
             );
             // undo before an abort can propagate
             self.board.undo_null_move();
-            let value = -result?;
+            let mut value = -result?;
             if value.score >= beta
+                && self.pass_is_borne_out(beta, depth, reduction, root_bounds, &mut value)?
                 && !(self.forced.is_some()
                     && self.forced_node(
                         forced::Kind::NullMove,
@@ -2387,6 +2432,44 @@ impl AlphaBeta {
             self.forced_answered(forced::Answered::Moves);
         }
         Ok(None)
+    }
+
+    /// Whether the node's own moves clear beta as its pass did, searched to
+    /// the depth the pass was (a ply less where internal iterative reduction
+    /// takes one). In zugzwang passing is better than every
+    /// move, so there they do not. Asked at `NULL_MOVE_VERIFY_MIN_DEPTH` and
+    /// deeper, and true of any shallower node. The search is of the same
+    /// node, so its shortcuts are stood down, or it would pass again or
+    /// answer from the static evaluation that let the first pass be tried.
+    /// The nodes under it take theirs. Its taint joins the pass's, since the
+    /// answer rests on both.
+    #[inline(always)]
+    fn pass_is_borne_out(
+        &mut self,
+        beta: Score,
+        depth: u8,
+        reduction: u8,
+        root_bounds: RootBounds,
+        pass: &mut Value,
+    ) -> Result<bool, Aborted> {
+        if !self.config.null_move_verification || depth < NULL_MOVE_VERIFY_MIN_DEPTH {
+            return Ok(true);
+        }
+        self.verifying = true;
+        let result = self.alpha_beta(
+            beta - 1,
+            beta,
+            depth - 1 - reduction,
+            false,
+            root_bounds,
+            None,
+        );
+        // the node may be answered before its shortcuts are asked, and an
+        // abort may leave it before they are
+        self.verifying = false;
+        let moves = result?;
+        pass.tainted |= moves.tainted;
+        Ok(moves.score >= beta)
     }
 
     /// One child of a full width node, or nothing when the move is not
@@ -3040,8 +3123,9 @@ impl AlphaBeta {
         }
     }
 
-    /// One full width node. `can_null` is false only directly under a
-    /// pass. `root_bounds` says which of the two bounds handed in is still
+    /// One full width node. `can_null` is false directly under a pass
+    /// and at a node searched again by the singular test or the verification
+    /// search. `root_bounds` says which of the two bounds handed in is still
     /// the root's own. `excluded` is the move the node is searched without,
     /// which only the singular test passes: such a node takes no cutoff
     /// from its entry, passes no null move, asks no singular test of its
