@@ -764,7 +764,10 @@ of these again without saying what is different this time.
   Stockfish scales the same signatures. Rook against knight read +14 for +232. +1 ±5
   over 8,000 games at 10+0.1 against d82638a (sprt [0, 5] unresolved at LLR -0.93, the
   cap raised from 4,000, where it read +2 ±7), at level speed. The bench moved only in
-  its endgames.
+  its endgames. Read again on endings with a known result, it cut the claims of a win
+  for a side that cannot win from 31 of 31 positions to 12, and its moves were no better:
+  398 of 440 kept the result against 411. The factor of nothing did the harm, in knight
+  against pawn, where 4/64 brought it back to 410.
 - Capture history: a table by side, mover, destination and victim that orders captures
   within the swap's band. It was taught at the cutoffs the butterfly table is taught at.
   The capture that cut gained depth squared, and every capture tried before it lost as
