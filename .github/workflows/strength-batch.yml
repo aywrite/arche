@@ -25,7 +25,7 @@ on:
         type: number
         required: true
       prior_pairs:
-        description: The pair counts of every batch before this one. Empty for the first.
+        description: The pair counts of every batch before this one and the opening after them. Empty for the first.
         type: string
         default: ""
       candidate_name:
@@ -206,6 +206,9 @@ jobs:
           seed: ${{ inputs.seed }}
           batch: ${{ inputs.batch }}
           batches: ${{ inputs.batches }}
+          # where these end in an opening the batch starts there, and the seed
+          # and the batch are not read
+          prior_pairs: ${{ inputs.prior_pairs }}
           time_control: ${{ inputs.time_control }}
           candidate_time_control: ${{ inputs.candidate_time_control }}
           hash_mb: ${{ inputs.hash_mb }}
@@ -222,6 +225,7 @@ jobs:
           MACHE: ${{ steps.tools.outputs.version }}
           OPENINGS: ${{ steps.play.outputs.openings }}
           START: ${{ steps.play.outputs.start }}
+          NEXT_OPENING: ${{ steps.play.outputs.next_opening }}
           STOPPED_BY: ${{ steps.play.outputs.stopped_by }}
         run: |
           # asked for again, since the play action may not have got that far
@@ -249,6 +253,8 @@ jobs:
             echo "shard: ${SHARD}"
             echo "start: ${START:-not chosen, the shard did not get that far}"
             echo "pairs: ${PAIRS}"
+            # the summary reads this back for the batch after this one
+            echo "next_opening: ${NEXT_OPENING:-not worked out, the shard did not get that far}"
             if [ -n "$CANDIDATE_TIME_CONTROL" ]; then
               echo "time_control: ${TIME_CONTROL} for the baseline, ${CANDIDATE_TIME_CONTROL} for the candidate"
             else
@@ -322,6 +328,20 @@ jobs:
           pattern: ${{ env.ARTIFACTS }}-shard-*
           path: shards
 
+      # A matrix job's outputs are whichever shard wrote last, so this comes
+      # from the manifests, where every shard writes the same one.
+      - name: Find the opening the next batch starts at
+        id: opening
+        run: |
+          mkdir -p shards
+          next=$(find shards -name manifest.txt \
+            -exec sed -n 's/^next_opening: \([0-9][0-9]*\)$/\1/p' {} + | sort -u)
+          if [ "$(wc -w <<< "$next")" -ne 1 ]; then
+            echo "::warning::the manifests name no single next opening, so the pairs go on without one"
+            next=
+          fi
+          echo "next=${next}" >> "$GITHUB_OUTPUT"
+
       - uses: aywrite/mache/actions/summarise-match@a1faea84c92a8dc361f075781e5c83a0e7e82ea1 # v0.9.0
         id: summary
         with:
@@ -337,12 +357,13 @@ jobs:
           elo0: ${{ inputs.elo0 }}
           elo1: ${{ inputs.elo1 }}
           prior_pairs: ${{ inputs.prior_pairs }}
+          next_opening: ${{ steps.opening.outputs.next }}
           provenance: >-
             The games, the results and a manifest of what each shard played
             are kept as the `${{ env.ARTIFACTS }}-shard-<i>` artifacts. The
-            openings came from seed
-            ${{ inputs.seed }}${{ inputs.batches > 1 && format(', batch {0} of {1}', inputs.batch, inputs.batches) || '' }},
-            which replays this schedule.
+            openings
+            ${{ contains(inputs.prior_pairs, '@') && format('follow on from the earlier batches, and `prior_pairs` set to `{0}`', inputs.prior_pairs) || format('came from seed {0}{1}, which', inputs.seed, inputs.batches > 1 && format(', batch {0} of {1}', inputs.batch, inputs.batches) || '') }}
+            replays this schedule.
 
       # How fast each side searched in these games, beside the verdict and
       # never part of it, so a failure here leaves the summary as it was
