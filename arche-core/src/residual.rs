@@ -142,9 +142,10 @@ impl Row {
     /// Independent of `crossed`. A shortcut can clear beta rightly and
     /// still overstate; the parent reads the overstatement, since a child's
     /// claim at or below the parent's alpha is the parent's fail-soft best
-    /// when no move does better, and the ceiling stored is then too low. On
-    /// a shadow row nothing was handed up, and the label says what the
-    /// margin would have overstated had it fired.
+    /// when no move does better, and the ceiling stored is then too low,
+    /// unless the parent pruned a move, which holds it at alpha. On a shadow
+    /// row nothing was handed up, and the label says what the margin would
+    /// have overstated had it fired.
     ///
     /// A mate reference is labelled like any other row, since an eval claim
     /// is above every mated score and below every mating score whatever the

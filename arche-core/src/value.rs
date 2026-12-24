@@ -47,6 +47,12 @@ pub(crate) fn checkmate_in(score: Score) -> Option<Score> {
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Value {
     pub score: Score,
+    /// How near the answer came, to rank one failed move against another
+    /// and for nothing else. It is the score, except where a pruned move
+    /// held the score to a bound: there it is the best of the moves
+    /// searched, which no bound may be read off. A table entry keeps the
+    /// score alone, so an answer read from one came as near as its score.
+    pub(crate) near: Score,
     /// True if the score flowed from a repetition or a fifty move draw
     /// somewhere below it.
     pub tainted: bool,
@@ -56,25 +62,36 @@ impl Value {
     /// A score that is true of the position: a static evaluation, a mate, a
     /// stalemate, or anything built only from these.
     pub fn clean(score: Score) -> Self {
-        Self {
-            score,
-            tainted: false,
-        }
+        Self::with_taint(score, false)
     }
 
     /// A score that is true of the path taken here and not of the position:
     /// the draw a rule allows either side to claim.
     pub fn tainted(score: Score) -> Self {
-        Self {
-            score,
-            tainted: true,
-        }
+        Self::with_taint(score, true)
     }
 
     /// A score whose taint was established elsewhere: a stored entry read
     /// back, or a pass's answer.
     pub fn with_taint(score: Score, tainted: bool) -> Self {
-        Self { score, tainted }
+        Self {
+            score,
+            near: score,
+            tainted,
+        }
+    }
+
+    /// The same answer, tainted as well when `tainted` says so.
+    pub(crate) fn or_tainted(self, tainted: bool) -> Self {
+        Self {
+            tainted: self.tainted || tainted,
+            ..self
+        }
+    }
+
+    /// The same answer with how near it came.
+    pub(crate) fn with_near(self, near: Score) -> Self {
+        Self { near, ..self }
     }
 
     /// The side to move is mated, this many plies into the line. Clean, since
@@ -140,6 +157,7 @@ impl std::ops::Neg for Value {
     fn neg(self) -> Self {
         Self {
             score: -self.score,
+            near: -self.near,
             tainted: self.tainted,
         }
     }
@@ -157,10 +175,7 @@ impl Taint {
     }
 
     pub(crate) fn stamp(self, score: Score) -> Value {
-        Value {
-            score,
-            tainted: self.0,
-        }
+        Value::with_taint(score, self.0)
     }
 }
 

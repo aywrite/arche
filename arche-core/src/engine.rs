@@ -188,9 +188,10 @@ impl Searched {
 }
 
 /// A search's fail soft answer as its moves come back: the window as it
-/// stands, the best score whether or not it reached alpha, the move that
-/// scored it, which is what the table remembers, the taint of every value
-/// it took, and how many moves it searched. A full width node holds one,
+/// stands, the best score whether or not it reached alpha, the move the
+/// table remembers (the one that raised alpha last, or the one that came
+/// nearest while none has), the taint of every value it took, and how many
+/// moves it searched. A full width node holds one,
 /// and quiescence and the root each open their own.
 pub(crate) struct FailSoft {
     /// The bounds as they stand, alpha raised by every move that beat it.
@@ -206,8 +207,15 @@ pub(crate) struct FailSoft {
     /// a ceiling and is the window the census records.
     opening_alpha: Score,
     best: Score,
+    /// The largest `Value::near` among the moves, while none has raised
+    /// alpha. It picks the move that came closest, which `best` cannot do
+    /// where several answered only the bound.
+    nearest: Score,
     best_move: Option<Play>,
     taint: Taint,
+    /// Whether a move was passed over unsearched, which leaves `best` short
+    /// of what the search knows of the moves: see `settled`.
+    passed_over: bool,
 }
 
 /// What a searched move did to the bounds.
@@ -232,8 +240,10 @@ impl FailSoft {
             searched: 0,
             opening_alpha: alpha,
             best: Score::MIN + 1,
+            nearest: Score::MIN + 1,
             best_move: None,
             taint,
+            passed_over: false,
         }
     }
 
@@ -247,6 +257,7 @@ impl FailSoft {
         debug_assert!(score < self.beta, "a stand pat at beta answers alone");
         debug_assert_eq!(self.searched, 0, "the stand pat comes before every move");
         self.best = score;
+        self.nearest = score;
         self.alpha = self.alpha.max(score);
         self.opening_alpha = self.alpha;
     }
@@ -262,11 +273,9 @@ impl FailSoft {
         self.searched += 1;
         self.taint.absorb(value);
         let score = value.score;
-        if score > self.best {
-            self.best = score;
-            self.best_move = Some(*m);
-        }
+        self.best = self.best.max(score);
         if score > self.alpha {
+            self.best_move = Some(*m);
             if score >= self.beta {
                 return Reached::Beta;
             }
@@ -274,7 +283,38 @@ impl FailSoft {
             self.root_bounds = self.root_bounds.alpha_raised();
             return Reached::Alpha;
         }
+        // a move that failed low is ranked by how near it came, and is no
+        // rival to one that raised alpha
+        if value.near > self.nearest && !self.raised_alpha() {
+            self.nearest = value.near;
+            self.best_move = Some(*m);
+        }
         Reached::Neither
+    }
+
+    /// The score the moves settled, once none is left. The best of the moves
+    /// searched is a ceiling only over those. A move passed over was judged
+    /// unable to beat alpha and nothing tighter, so with `raised` a search
+    /// that passed one over answers no lower than alpha.
+    #[inline(always)]
+    fn settled(&self, raised: bool) -> Score {
+        if raised && self.passed_over {
+            self.best.max(self.alpha)
+        } else {
+            self.best
+        }
+    }
+
+    /// The search's answer once no move is left: the settled score with the
+    /// taint of every value it took, and how near the closest move came.
+    #[inline(always)]
+    fn value(&self, raised: bool) -> Value {
+        let value = self.taint.stamp(self.settled(raised));
+        if self.raised_alpha() {
+            value
+        } else {
+            value.with_near(self.nearest)
+        }
     }
 
     /// Whether a move raised alpha: the answer is then a score or a floor
@@ -643,6 +683,10 @@ search_config! {
     /// the history is the butterfly table alone. It does nothing with
     /// `move_memory` off.
     continuation_history: true,
+    /// Whether a node or a capture search that passed a move over answers,
+    /// and stores, a ceiling no lower than alpha. Off, it answers with the
+    /// best of the moves it searched, which says nothing of the others.
+    pruned_ceilings: true,
 }
 
 /// What to do with a draw tainted score: one stored by a search that read
@@ -2146,6 +2190,7 @@ impl AlphaBeta {
                     kept += usize::from(keep);
                 }
                 if kept < captures {
+                    answer.passed_over = true;
                     let len = moves.len();
                     moves.copy_within(captures..len, kept);
                     moves.truncate(len - (captures - kept));
@@ -2171,11 +2216,13 @@ impl AlphaBeta {
                 if !is_mate(answer.alpha) && m.promote.is_none() {
                     if self.config.delta_margin && short_of_alpha(standing, captured, answer.alpha)
                     {
+                        answer.passed_over = true;
                         continue;
                     }
                     // every capture behind the front is one the swap priced
                     // as losing
                     if self.config.see_pruning && i >= front {
+                        answer.passed_over = true;
                         continue;
                     }
                 }
@@ -2188,7 +2235,7 @@ impl AlphaBeta {
                 self.board.undo_move();
                 let value = -result?;
                 if answer.absorb(m, value) == Reached::Beta {
-                    let value = answer.taint.stamp(value.score);
+                    let value = answer.taint.stamp(value.score).with_near(value.near);
                     self.store_cutoff(m, value, 0, standing.unwrap_or(NO_EVAL));
                     return Ok(value);
                 }
@@ -2203,7 +2250,7 @@ impl AlphaBeta {
             return Ok(Value::mated(self.board.line_ply));
         }
 
-        let value = answer.taint.stamp(answer.best);
+        let value = answer.value(self.config.pruned_ceilings);
         if let Some(play) = answer.best_move {
             self.store_answer(
                 play,
@@ -2350,19 +2397,22 @@ impl AlphaBeta {
                 // is not a legal move. What it established is that the node
                 // stands at or above beta, so beta is the answer: the
                 // parent stores it and the root can report it, and beta is
-                // no mate score here, by the gate above
-                let score = if is_mate(value.score) {
-                    beta
+                // no mate score here, by the gate above. How near it came
+                // is held to the score for the same reason
+                let answer = if is_mate(value.score) {
+                    Value::with_taint(beta, value.tainted)
+                } else if is_mate(value.near) {
+                    value.with_near(value.score)
                 } else {
-                    value.score
+                    value
                 };
                 if self.sampler.is_some() {
-                    self.sample(Shortcut::NullMove, depth, score, alpha, beta, eval);
+                    self.sample(Shortcut::NullMove, depth, answer.score, alpha, beta, eval);
                 }
                 if margin_inverted {
                     self.forced_answered(forced::Answered::NullMove);
                 }
-                return Ok(Some(Value::with_taint(score, value.tainted)));
+                return Ok(Some(answer));
             }
             taint.absorb(value);
         }
@@ -2486,10 +2536,7 @@ impl AlphaBeta {
                 None,
             )?;
             if probe.score <= alpha || alpha + 1 >= beta {
-                return Ok(Value::with_taint(
-                    probe.score,
-                    probe.tainted || first.tainted,
-                ));
+                return Ok(probe.or_tainted(first.tainted));
             }
             (probe, first.tainted)
         } else {
@@ -2503,10 +2550,7 @@ impl AlphaBeta {
             root_bounds.child(ChildSearch::Proof),
             None,
         )?;
-        Ok(Value::with_taint(
-            proof.score,
-            proof.tainted || probe.tainted || tainted,
-        ))
+        Ok(proof.or_tainted(probe.tainted || tainted))
     }
 
     /// A child of a full width node, asked straight after the make. A
@@ -2616,7 +2660,7 @@ impl AlphaBeta {
         // `alpha + 1 >= beta` is the zero window, spelt without the
         // subtraction: `beta - alpha` overflows a Score at the full window
         if probe.score <= alpha || alpha + 1 >= beta {
-            return Ok(Value::with_taint(probe.score, probe.tainted || tainted));
+            return Ok(probe.or_tainted(tainted));
         }
         let proof = -self.alpha_beta(
             -beta,
@@ -2626,10 +2670,7 @@ impl AlphaBeta {
             root_bounds.child(ChildSearch::Proof),
             None,
         )?;
-        Ok(Value::with_taint(
-            proof.score,
-            proof.tainted || probe.tainted || tainted,
-        ))
+        Ok(proof.or_tainted(probe.tainted || tainted))
     }
 
     /// A fail high at a full width node: the move that proved it goes to
@@ -2645,11 +2686,15 @@ impl AlphaBeta {
         m: &Play,
         tried: impl IntoIterator<Item = &'a Play>,
         node: &Node,
-        score: Score,
+        cutting: Value,
         static_eval: Score,
     ) -> Value {
         self.remember_cutoff(m, tried, node.depth);
-        let value = node.answer.taint.stamp(score);
+        let value = node
+            .answer
+            .taint
+            .stamp(cutting.score)
+            .with_near(cutting.near);
         if node.excluded.is_none() {
             self.store_cutoff(m, value, node.depth, static_eval);
         }
@@ -2690,7 +2735,7 @@ impl AlphaBeta {
             table: true,
         };
         self.record_node(node, &[], false, Some(cutting));
-        Ok(Some(self.cutoff(&tt, &[], node, value.score, static_eval)))
+        Ok(Some(self.cutoff(&tt, &[], node, value, static_eval)))
     }
 
     /// Whether the table move is singular: whether a search of this node
@@ -2950,7 +2995,7 @@ impl AlphaBeta {
     /// A node's answer to the table, when the taint policy allows: the
     /// best move with its score where a move raised alpha, and as a
     /// ceiling where none did, the move beside it then being only the one
-    /// that came closest.
+    /// that came closest, read off `Value::near`.
     fn store_answer(
         &mut self,
         play: Play,
@@ -3194,7 +3239,7 @@ impl AlphaBeta {
                     };
                     self.record_node(&node, moves, quiets.scored, Some(cutting));
                     let tried = tried_before(moves, &made, i);
-                    return Ok(self.cutoff(m, tried, &node, value.score, static_eval));
+                    return Ok(self.cutoff(m, tried, &node, value, static_eval));
                 }
                 break;
             }
@@ -3208,6 +3253,7 @@ impl AlphaBeta {
                 if let Some(past) =
                     self.order_quiets_at(moves, i, &mut quiets, &node, Some(&mut rules))
                 {
+                    node.answer.passed_over = true;
                     next = past;
                     continue;
                 }
@@ -3226,6 +3272,7 @@ impl AlphaBeta {
                 let losing = i >= len - quiets.losing;
                 let decision = self.late_move_decision(&node, &mut rules, moves, m, losing);
                 if let Decision::Skip = decision {
+                    node.answer.passed_over = true;
                     continue;
                 }
                 let Some(value) = self.search_child(
@@ -3249,7 +3296,7 @@ impl AlphaBeta {
                         };
                         self.record_node(&node, moves, quiets.scored, Some(cutting));
                         let tried = tried_before(moves, &made, i);
-                        return Ok(self.cutoff(m, tried, &node, value.score, static_eval));
+                        return Ok(self.cutoff(m, tried, &node, value, static_eval));
                     }
                     Reached::Alpha => {
                         rules.raise(node.answer.alpha);
@@ -3289,7 +3336,7 @@ impl AlphaBeta {
             .answer
             .best_move
             .expect("a legal move was found, so one of them is best");
-        let value = node.answer.taint.stamp(node.answer.best);
+        let value = node.answer.value(self.config.pruned_ceilings);
         if excluded.is_none() {
             self.store_answer(play, value, depth, node.answer.raised_alpha(), static_eval);
         }
@@ -3422,7 +3469,7 @@ impl AlphaBeta {
 
         let play = answer
             .best_move
-            .expect("a legal move was found, so one of them scored best");
+            .expect("a legal move was found, so one of them came nearest");
         let score = answer.best;
         let bound = if score >= answer.beta {
             ScoreBound::Lower

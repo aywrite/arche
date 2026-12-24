@@ -56,7 +56,7 @@ value handed up was more than the position is worth. A shortcut can clear beta
 rightly and still overstate, and the cost then falls on the parent: the child's
 claim never raises the parent's alpha, but it becomes the parent's fail-soft
 best when no move does better, and the ceiling the parent stores is then too
-low. The two labels are counted independently.
+low, unless the parent pruned a move, which holds the ceiling at alpha. The two labels are counted independently.
 
 Each row is `kind depth window halfmove beta eval_beta claimed reference delta
 crossed overstated fen`. The window is `zw` or `open`, read from alpha and beta
@@ -450,7 +450,9 @@ ledger's, read at the first visit, and print `-` on a node decision. `gap`
 is how far the decision's own bound cleared its window, zero at the bound:
 for a trusted scout the alpha less its fail soft score, for the null move
 the pass's score less beta, and for reverse futility the margin's floor
-less beta. A skip searched nothing and prints `-`. Every skip at
+less beta. A search that passed a move over answers its bound and no
+further, so a zero there can also mean that how far was not established. A
+skip searched nothing and prints `-`. Every skip at
 depth four and up has an `eval_beta` at or under minus the skip's margin by
 construction. `answered` is, for a node decision, what answered the node once it
 was inverted. `visits` is how often the forced search met the address, and a
