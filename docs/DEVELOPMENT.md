@@ -716,17 +716,18 @@ test in ci, and why looking only between batches keeps the error rates.
   only where the one before settled nothing, so a test that settles early costs
   one batch. It needs `sprt`, and a run without it is refused.
 - `prior_pairs` is the pairs the earlier batches played, by what the candidate
-  scored in them, as the last summary printed them. Left empty the run opens
-  the test.
+  scored in them, and the opening to go on from, as the last summary printed
+  them. Left empty the run opens the test.
 
 A batch that settles the question says `passed` (stronger by about `elo1` or
 more) or `failed` (not) beside its estimate. One that does not says
-`inconclusive` and prints the five counts the next batch takes as
-`prior_pairs`. The chained batches share a seed and reserve the book between
-them, so no two play the same opening. Past four batches, run the workflow
-again with the same `elo0`, `elo1`, candidate and baseline, and `prior_pairs`
-set to the last summary's counts; the seed is new, so the run plays fresh
-openings.
+`inconclusive` and prints what the next batch takes as `prior_pairs`: five
+counts and the opening after the last one played, as `4,18,72,38,18@20168`.
+Each batch starts at that opening, so no two play the same one. Past four
+batches, run the workflow again with the same `elo0`, `elo1`, candidate and
+baseline, and `prior_pairs` set to all of that. The counts without the opening
+are still taken, but the run then starts where its own seed says, which can be
+among openings the test has already played.
 
 A change well outside the bounds settles in a batch or two. One at either bound,
 or between them, takes several thousand games.

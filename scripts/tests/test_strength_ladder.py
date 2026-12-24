@@ -119,6 +119,26 @@ def test_the_stages_share_one_seed():
     assert seeds == {"${{ inputs.seed || github.run_id }}"}, seeds
 
 
+def test_a_batch_hands_on_the_opening_it_ended_at():
+    """A second run has a seed of its own. Without the opening beside the pair
+    counts it can start among the openings the first run played, and those
+    pairs are counted twice."""
+    jobs = workflow(BATCH)["jobs"]
+    steps = {
+        step["uses"].split("@")[0].rsplit("/", 1)[-1]: step
+        for job in jobs.values()
+        for step in job["steps"]
+        if "uses" in step
+    }
+    assert steps["play-shard"]["with"]["prior_pairs"] == "${{ inputs.prior_pairs }}"
+    assert steps["summarise-match"]["with"]["next_opening"] == (
+        "${{ steps.opening.outputs.next }}"
+    )
+    written = [step for step in jobs["play"]["steps"] if "NEXT_OPENING" in str(step)]
+    assert len(written) == 1
+    assert 'echo "next_opening: ${NEXT_OPENING' in written[0]["run"]
+
+
 def test_a_run_is_refused_above_the_stages_there_are():
     strength = workflow(STRENGTH)
     ladder = stages(strength["jobs"])

@@ -62,7 +62,7 @@ on:
         type: number
         default: 10
       prior_pairs:
-        description: The pairs the earlier runs of this test played, by what the candidate scored in them, as the summary of the last one printed them. Left empty this run opens the test.
+        description: The pairs the earlier runs of this test played, by what the candidate scored in them, and the opening to go on from, as the summary of the last one printed them (4,18,72,38,18@20168). Left empty this run opens the test.
         type: string
         default: ""
       seed:
@@ -263,8 +263,7 @@ jobs:
       play_timeout: ${{ fromJSON(needs.resolve.outputs.play_timeout) }}
       book: ${{ needs.resolve.outputs.book }}
       # the region of the book, not a shuffle. A seed given by hand replays a
-      # run. Every stage gets the same one, and the batch index keeps them off
-      # each other's openings
+      # run. A stage handed prior_pairs with an opening starts there instead
       seed: ${{ inputs.seed || github.run_id }}
       time_control: ${{ inputs.time_control }}
       candidate_time_control: ${{ inputs.candidate_time_control }}
