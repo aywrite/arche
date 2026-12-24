@@ -554,6 +554,10 @@ mod search {
                             ) else {
                                 panic!("an unlimited search aborted");
                             };
+                            // the loop files the move before the make, for
+                            // the replies' continuation history
+                            let ply = whole.board.line_ply;
+                            whole.ordering.played(&whole.board, m, ply, 3);
                             let expected = if whole.board.make_move(m) {
                                 let result =
                                     whole.windowed(alpha, beta, 3, decision, RootBounds::Neither);
@@ -1356,10 +1360,14 @@ mod search {
     #[test]
     fn an_aborted_iteration_still_counts_the_whole_deepening() {
         // wherever the root finished a move before the budget ran out, that
-        // move answers, and its count is the budget to the node
+        // move answers, and its count is the budget to the node. An ending,
+        // because its root moves are cheap enough for many of the budgets to
+        // fall after one, whatever table the pair term reads. The sweep starts
+        // past depth one, which runs to its end whatever the budget
+        let ending = Board::from_fen("6k1/5pp1/7p/3n4/8/3B3P/5PP1/6K1 w - - 0 1").unwrap();
         let mut deeper = 0;
-        for limit in (50..6_000).step_by(97) {
-            let mut e = engine(Board::new());
+        for limit in (147..6_000).step_by(97) {
+            let mut e = engine(ending.clone());
             let options = SearchParameters::new(None, nodes_only(limit));
             let mut reported = 0;
             let outcome =
@@ -2313,9 +2321,9 @@ mod search {
     fn the_depth_term_looks_at_less_of_the_tree_than_the_flat_reduction() {
         // the switch has to reach the search. Depth 8, because the term
         // first moves at a node of depth 6
-        let mut e = passing_adaptively(Board::from_fen(SHARP_MIDDLEGAME).unwrap());
+        let mut e = passing_adaptively(Board::from_fen(fens::MIDDLEGAME).unwrap());
         completed(e.search(8));
-        let mut flat = passing(Board::from_fen(SHARP_MIDDLEGAME).unwrap());
+        let mut flat = passing(Board::from_fen(fens::MIDDLEGAME).unwrap());
         completed(flat.search(8));
         assert!(
             e.nodes < flat.nodes,
