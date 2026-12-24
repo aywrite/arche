@@ -8,6 +8,7 @@ pub mod census;
 pub mod effort;
 mod engine;
 mod eval;
+pub mod extension;
 pub mod forced;
 mod ghi;
 mod late_move;

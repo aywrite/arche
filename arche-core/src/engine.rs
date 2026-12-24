@@ -1291,6 +1291,10 @@ pub struct AlphaBeta {
     root_nodes: Vec<(Play, u64)>,
     /// What the singular test did. Never reset, as `quiescence_nodes`.
     singular: SingularCounts,
+    pub ext: Option<Box<crate::extension::Tally>>,
+    pub bound: u8,
+    root_depth: u8,
+    pub refused: (u64, u64),
     /// What each completed depth handed the soft line, for the tests.
     #[cfg(test)]
     soft_lines: Vec<RootNodes>,
@@ -1385,6 +1389,10 @@ impl AlphaBeta {
             forced: None,
             root_nodes: Vec::new(),
             singular: SingularCounts::default(),
+            ext: None,
+            bound: 0,
+            root_depth: 0,
+            refused: (0, 0),
             #[cfg(test)]
             soft_lines: Vec::new(),
         }
@@ -2038,6 +2046,9 @@ impl AlphaBeta {
         self.poll_deadline()?;
         self.nodes += 1;
         self.quiescence_nodes += 1;
+        if let Some(e) = self.ext.as_mut() {
+            e.node(self.board.line_ply);
+        }
 
         // a side in check cannot stand pat, so its static eval is no floor.
         // The full search never enters here in check (the extension
@@ -2057,6 +2068,9 @@ impl AlphaBeta {
         self.poll_deadline()?;
         self.selective_depth = self.selective_depth.max(self.board.line_ply as u8);
         self.nodes += 1;
+        if let Some(e) = self.ext.as_mut() {
+            e.enter(self.board.line_ply, false, 0);
+        }
         debug_assert!(!self.board.in_check());
         if self.board.fifty_move_expired() || self.board.has_repeated() {
             return Ok(Value::tainted(0));
@@ -2072,6 +2086,9 @@ impl AlphaBeta {
         self.poll_deadline()?;
         self.nodes += 1;
         self.quiescence_nodes += 1;
+        if let Some(e) = self.ext.as_mut() {
+            e.node(self.board.line_ply);
+        }
         self.quiescence_body(alpha, beta, false)
     }
 
@@ -2727,6 +2744,19 @@ impl AlphaBeta {
         }) else {
             return Ok(false);
         };
+        {
+            let (ply, d) = (self.board.line_ply, usize::from(self.root_depth));
+            let over = match self.bound {
+                0 => false,
+                1 => ply >= 2 * d,
+                2 => 2 * ply >= 3 * d,
+                _ => self.ext.as_ref().unwrap().singular[ply] >= 8,
+            };
+            if over {
+                self.refused.0 += 1;
+                return Ok(false);
+            }
+        }
         self.singular.tested += 1;
         // a floor just under the mate threshold puts the window inside the
         // mate band, which the mate distance window and the shortcuts'
@@ -3044,6 +3074,9 @@ impl AlphaBeta {
         let entered_at = self.nodes;
 
         let in_check = self.board.in_check();
+        if let Some(e) = self.ext.as_mut() {
+            e.enter(self.board.line_ply, in_check, depth + u8::from(in_check));
+        }
         if let Some(value) = self.answered_by_rule(in_check) {
             return Ok(value);
         }
@@ -3125,7 +3158,15 @@ impl AlphaBeta {
         );
         if let Some(tt) = table_move {
             let extension = u8::from(self.table_move_is_singular(tt, floor, depth, excluded)?);
-            if let Some(value) = self.search_table_move(tt, &mut node, static_eval, extension)? {
+            let ply = self.board.line_ply;
+            if let Some(e) = self.ext.as_mut() {
+                e.lift(ply, extension);
+            }
+            let answered = self.search_table_move(tt, &mut node, static_eval, extension)?;
+            if let Some(e) = self.ext.as_mut() {
+                e.unlift(ply);
+            }
+            if let Some(value) = answered {
                 return Ok(value);
             }
         }
@@ -3352,11 +3393,16 @@ impl AlphaBeta {
         depth = depth.min(MAX_PLY);
         self.begin(limits, stop);
         self.selective_depth = depth;
+        self.root_depth = depth;
 
         if self.poll_deadline().is_err() {
             return SearchOutcome::Aborted(None);
         }
         self.nodes += 1;
+        let ck = self.board.in_check();
+        if let Some(e) = self.ext.as_mut() {
+            e.root(depth, ck);
+        }
 
         if self.board.in_check() {
             depth += 1;
