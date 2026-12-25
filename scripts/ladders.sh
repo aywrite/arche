@@ -19,20 +19,20 @@ set -euo pipefail
 
 declare -A LADDER TIME_CONTROL GAMES MINUTES RATED_AT ARTIFACT
 
-# The ccrl blitz list of 5 September 2026, bracketing 3000 with no lineage
-# holding more than two rungs, at 20+0.2, roughly a sixth of 2+1. Fifty games
-# against a rung take about half an hour.
-LADDER[blitz]=zahak:6.2:2825,weiss:v1.0:2896,stash:v25.0:2932,inanis:v1.5.0:2994,topple:v0.8.1:3036,inanis:v1.6.0:3091,texel:1.08:3140,stash:v30.0:3152
+# The ccrl blitz list of 22 December 2026, bracketing 3280 with a lineage to
+# each rung, at 20+0.2, roughly a sixth of 2+1. Fifty games against a rung take
+# about half an hour.
+LADDER[blitz]=texel:1.08:3140,stash:v30.0:3153,blackmarlin:4.0:3198,combusken:v2.0.0:3272,weiss:v2.0:3319,xiphos:v0.6:3355,ethereal:V12.00:3391,akimbo:v0.7.0:3471
 TIME_CONTROL[blitz]=20+0.2
 GAMES[blitz]=50
 MINUTES[blitz]=90
 RATED_AT[blitz]=2m+1s
 ARTIFACT[blitz]=calibrate
 
-# The ccrl 40/15 list of 23 September 2026, at 40/150, one sixth of 40/15.
-# The clock allows a game about twelve minutes, so sixteen games against a
-# rung take at most about an hour and a half.
-LADDER[40/15]=weiss:v1.0:2846,inanis:v1.4.0:2921,inanis:v1.5.0:2993,topple:v0.8.1:3031,texel:1.08:3114,stash:v30.0:3130
+# The ccrl 40/15 list of 24 December 2026, bracketing 3250, at 40/150, one
+# sixth of 40/15. The clock allows a game about twelve minutes, so sixteen
+# games against a rung take at most about an hour and a half.
+LADDER[40/15]=stash:v30.0:3129,blackmarlin:4.0:3172,combusken:v2.0.0:3248,xiphos:v0.6:3301,ethereal:V12.00:3317,akimbo:v0.7.0:3387
 TIME_CONTROL[40/15]=40/150
 GAMES[40/15]=16
 MINUTES[40/15]=240

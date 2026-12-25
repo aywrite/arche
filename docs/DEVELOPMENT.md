@@ -806,26 +806,27 @@ pairing that ends 25-0 puts no upper bound on the winner. A ladder lives in
 `scripts/ladders.sh` so it can be moved up as the engine improves without
 touching either workflow.
 
-The blitz ladder has eight rungs of six lineages, none holding more than two,
-four below 3000 and four above. It was moved up ahead of the release after
-v0.4.9, on the assumption that the release plays near 3000. v0.4.9 placed at
-2955 ±31 (95%) over 400 games on the previous panel of 2663 to 3048, scoring
-77% against its bottom rung and 38% against its top. Blunder 8.5.5, Inanis
-1.1.0, Weiss 0.10, Inanis 1.4.0 and Stash 27.0 came off, and Inanis 1.5.0
-and 1.6.0, Topple 0.8.1, Texel 1.08 and Stash 30.0 went on. At 3000 the
-expected score runs from about 73% against the bottom rung to about 29%
-against the top.
+The blitz ladder has eight rungs of eight lineages, four below 3280 and four
+above. It was moved up in December 2026, ahead of the release after v0.4.12.
+That release's engine placed at 3314 ±35 (95%) over 400 games on the previous
+panel of 2825 to 3152 (run 51719940858), above every rung, scoring 97% to 64%.
+The rungs disagreed by more than chance allows, implying anything from 3240 to
+3536, so the ladder is centred a little under the figure. Zahak 6.2, Weiss 1.0,
+Stash 25.0, Inanis 1.5.0 and 1.6.0 and Topple 0.8.1 came off, and Black Marlin
+4.0, Combusken 2.0.0, Weiss 2.0, Xiphos 0.6, Ethereal 12.00 and akimbo 0.7.0
+went on. At 3280 the expected score runs from about 69% against the bottom
+rung to about 25% against the top.
 
 | rung | ccrl blitz | |
 | --- | --- | --- |
-| zahak:6.2 | 2825 ±17 | Zahak 6.2 64-bit |
-| weiss:v1.0 | 2896 ±18 | Weiss 1.0 64-bit |
-| stash:v25.0 | 2932 ±18 | Stash 25.0 64-bit |
-| inanis:v1.5.0 | 2994 ±17 | Inanis 1.5.0 64-bit |
-| topple:v0.8.1 | 3036 ±9 | Topple 0.8.1 64-bit |
-| inanis:v1.6.0 | 3091 ±11 | Inanis 1.6.0 64-bit |
-| texel:1.08 | 3140 ±17 | Texel 1.08 64-bit |
-| stash:v30.0 | 3152 ±17 | Stash 30.0 64-bit |
+| texel:1.08 | 3140 ±16 | Texel 1.08 64-bit |
+| stash:v30.0 | 3153 ±16 | Stash 30.0 64-bit |
+| blackmarlin:4.0 | 3198 ±17 | Black Marlin 4.0 64-bit |
+| combusken:v2.0.0 | 3272 ±8 | Combusken 2.0.0 64-bit |
+| weiss:v2.0 | 3319 ±7 | Weiss 2.0 64-bit |
+| xiphos:v0.6 | 3355 ±7 | Xiphos 0.6 64-bit |
+| ethereal:V12.00 | 3391 ±16 | Ethereal 12.00 64-bit |
+| akimbo:v0.7.0 | 3471 ±13 | akimbo 0.7.0 64-bit |
 
 The ladder started as Stash alone, and a ladder of one lineage measures partly
 how this engine does against that lineage: a shared blind spot, or an opening a
@@ -835,12 +836,14 @@ their game counts explained, and the scatter did not shrink as games were
 added, so it is an offset per opponent rather than noise. More lineages dilute
 it.
 
-The figures are from the complete ccrl blitz list of 5 September 2026 (Bayeselo
-over 2,106,571 games at a control equivalent to 2'+1"). The name beside each is
-the version the list rates, which is what its pin points at; Stash does not
-spell its tags the way the list names its releases, so both are given. A list
-is recomputed as games arrive, so a figure here can drift from the published
-one, and the date says how old these are.
+The figures are from the complete ccrl blitz list of 22 December 2026 (Bayeselo
+over 2,253,297 games at a control equivalent to 2'+1"). The name beside each is
+the version the list rates, which is what its pin points at; the engines do not
+all spell their tags the way the list names their releases, so both are given.
+The list rates some versions again on 4 or 8 cpus. Those entries are higher and
+carry the count in the name, and a rung takes the one without it, since it
+plays on one thread. A list is recomputed as games arrive, so a figure here can
+drift from the published one, and the date says how old these are.
 
 Every rung was cloned at its pin, built and played against this engine before
 it was named. Blunder 8.5.5, Inanis 1.1.0, Zahak 6.2 and Weiss 0.10 were proved
@@ -848,28 +851,36 @@ by Calibrate run 35347904642 on 18 September 2026 (twenty games each at 20+0.2
 against `b0c353d`), and Weiss 1.0 and Stash 25.0 by run 36119521634 on 25
 September 2026 (twenty games each against the v0.4.6 tag, 2816 ±94 over the
 forty, all ending normally). Inanis 1.4.0 and Stash 27.0 were proved by runs
-36241955584 and 36242568862 on 26 September 2026 (twenty games each against
-the v0.4.6 tag: 27.5% and 12.5%, implying 2788 ±128 and 2710 ±187, all
-ending normally). Inanis 1.5.0 and 1.6.0, Topple 0.8.1, Texel 1.08 and Stash
-30.0 were proved by run 38030053955 on 10 October 2026 (twenty games each at
-20+0.2 against the v0.4.9 tag: 22.5%, 50%, 37.5%, 40% and 25%, implying 2779
-to 3070, 2972 ±62 over the hundred). Inanis and Tantabus print principal
-variations that run past a threefold repetition, so their logs fill with fastchess
-warnings about moves nobody played. Every rung takes the 256MB both sides are
-asked for. fastchess will not send a size an engine declares it cannot take,
-and such an engine plays on its own default instead; BBC, which still has a
-block, declares a maximum of 128MB. The refusal is in the rung's result block,
-which is why the manifest calls the figure `hash_mb_asked`.
+36241955584 and 36242568862 on 26 September 2026 (twenty games each against the
+v0.4.6 tag: 27.5% and 12.5%, implying 2788 ±128 and 2710 ±187, all ending
+normally). Inanis 1.5.0 and 1.6.0, Topple 0.8.1, Texel 1.08 and Stash 30.0 were
+proved by run 38030053955 on 10 October 2026 (twenty games each at 20+0.2
+against the v0.4.9 tag: 22.5%, 50%, 37.5%, 40% and 25%, implying 2779 to 3070,
+2972 ±62 over the hundred). Black Marlin 4.0, Weiss 2.0, Ethereal 12.00 and
+akimbo 0.7.0 were proved by run 51775931671 on 25 December 2026, with Texel
+1.08 and Stash 30.0 beside them (twenty games each at 20+0.2 against `3e0159f`,
+3211 ±48 over the 120), and Combusken 2.0.0 and Xiphos 0.6 by run 51776988410
+the same day (50% and 30%, implying 3272 and 3208), all ending normally. The
+benches of Ethereal and akimbo count the nodes that the commits at their tags
+give. Inanis, Tantabus and Black Marlin print principal variations that run
+past a threefold repetition, so their logs fill with fastchess warnings about
+moves nobody played. Black Marlin also writes castling there as the king taking
+its rook, which fastchess calls illegal, though the move it plays is written
+the usual way. Every rung takes the 256MB both sides are asked for. fastchess
+will not send a size an engine declares it cannot take, and such an engine
+plays on its own default instead; BBC, which still has a block, declares a
+maximum of 128MB. The refusal is in the rung's result block, which is why the
+manifest calls the figure `hash_mb_asked`.
 
 Rungs were dropped as the engine passed them, because more games against a
 rung far below it narrow nothing (BadChessEngine 0.4.4 at 1926 took 11.7% of
 sixty games), and each move of the ladder keeps it centred on where the next
 release is expected. The blocks of every dropped rung stay in
 `scripts/opponent.sh`, so a ladder can name them again: BadChessEngine 0.4.4,
-Stash 13, 15.3, 17.0, 19.0, 20.0.1, 21.0, 21.2 and 27.0, BBC 1.1, Zagreus
-5.0, Goldfish 2.1.1, SoFCheck 0.9 beta, Tantabus 2.0.0, Weiss 0.9 and 0.10,
-Blunder 8.5.5 and Inanis 1.1.0 (Inanis 1.4.0 left the blitz ladder and stays
-on the 40/15 one). Cinnamon 2.4 (2326) and FoxSEE 8.2 (2471) have blocks,
+Stash 13, 15.3, 17.0, 19.0, 20.0.1, 21.0, 21.2, 25.0 and 27.0, BBC 1.1, Zagreus
+5.0, Goldfish 2.1.1, SoFCheck 0.9 beta, Tantabus 2.0.0, Weiss 0.9, 0.10 and
+1.0, Blunder 8.5.5, Inanis 1.1.0, 1.4.0, 1.5.0 and 1.6.0, Zahak 6.2 and Topple
+0.8.1. Cinnamon 2.4 (2326) and FoxSEE 8.2 (2471) have blocks,
 were built at their pins and played twenty games, and are on no ladder; Cinnamon prints an illegal move at the end of a principal
 variation. Halogen 8 does not compile under a current g++ and Zahak 5.0 crashes
 in its hash under a current Go, so neither has a block. Zahak 7.1 (2972) builds
@@ -955,39 +966,36 @@ measurement; a rung is capped at four hours. Ninety-six games over six rungs
 settle about sixty elo either side, a rough second placement at a slower
 control, with the same hundred points of systematic error.
 
-The ladder brackets 3000, from 2846 to 3130, three rungs either side, read
-off the complete 40/15 list of 23 September 2026. It moved up with the blitz
-panel: Blunder 8.5.5, Inanis 1.1.0, Stash 21.2 and Stash 27.0 came off, and
-Inanis 1.5.0, Topple 0.8.1, Texel 1.08 and Stash 30.0 went on. v0.4.9 placed
-at 2944 ±60 (95%) on the previous ladder of 2692 to 3022. At 3000 the expected
-score runs from about 71% against the bottom rung to about 32% against the
-top. The four new rungs were proved with sixteen games each against the v0.4.9
-tag (run 38030055811): 59.4% against Inanis 1.5.0, 34.4% against Topple
-0.8.1, 12.5% against Texel 1.08 and 9.4% against Stash 30.0, 2907 ±72 over the
-sixty four. The top two are near the edge of what a pairing can bound at that
-strength, and come into range as the engine reaches 3000.
+The ladder brackets 3250, from 3129 to 3387, three rungs either side, read
+off the complete 40/15 list of 24 December 2026 (Bayeselo over 2,521,369
+games). It moved up with the blitz panel: Weiss 1.0, Inanis 1.4.0 and 1.5.0,
+Topple 0.8.1 and Texel 1.08 came off, and Black Marlin 4.0, Combusken 2.0.0,
+Xiphos 0.6, Ethereal 12.00 and akimbo 0.7.0 went on. It sits a little under the
+blitz one because this list rates the same versions lower. At 3250 the expected
+score runs from about 67% against the bottom rung to about 31% against the top.
+The five new rungs played two games each at a repeating 40/15 seconds, locally
+against v0.4.12, and none lost on time.
 
 | rung | ccrl 40/15 | ccrl blitz | |
 | --- | --- | --- | --- |
-| weiss:v1.0 | 2846 ±20 | 2896 | Weiss 1.0 64-bit |
-| inanis:v1.4.0 | 2921 ±20 | 2956 | Inanis 1.4.0 64-bit |
-| inanis:v1.5.0 | 2993 ±16 | 2994 | Inanis 1.5.0 64-bit |
-| topple:v0.8.1 | 3031 ±11 | 3036 | Topple 0.8.1 64-bit |
-| texel:1.08 | 3114 ±18 | 3140 | Texel 1.08 64-bit |
-| stash:v30.0 | 3130 ±19 | 3152 | Stash 30.0 64-bit |
+| stash:v30.0 | 3129 ±19 | 3153 | Stash 30.0 64-bit |
+| blackmarlin:4.0 | 3172 ±16 | 3198 | Black Marlin 4.0 64-bit |
+| combusken:v2.0.0 | 3248 ±10 | 3272 | Combusken 2.0.0 64-bit |
+| xiphos:v0.6 | 3301 ±6 | 3355 | Xiphos 0.6 64-bit |
+| ethereal:V12.00 | 3317 ±12 | 3391 | Ethereal 12.00 64-bit |
+| akimbo:v0.7.0 | 3387 ±14 | 3471 | akimbo 0.7.0 64-bit |
 
-Five of these are on the blitz panel, and Inanis 1.4.0 is the Inanis block at
-a pin the blitz ladder no longer uses. The 40/15 list rates Inanis 1.5.0 and
-Topple 0.8.1 within five points of their blitz figures, Stash 30.0 and Texel
-1.08 twenty to thirty under, and Weiss 1.0 fifty under. Zahak 6.2 and Stash
-25.0 are not on the 40/15 list, and Inanis 1.6.0 is left off it so that no
-lineage holds more than two rungs.
+All six are on the blitz panel. The 40/15 list rates the lower three about
+twenty five points under their blitz figures and the upper three fifty to
+eighty five under. The other two blitz rungs are on this list as well, Texel
+1.08 at 3114 and Weiss 2.0 at 3262, and are left off because Stash 30.0 and
+Combusken 2.0.0 already stand within fifteen points of them.
 
-Other rungs the 40/15 list rates and a block here can build: Blunder 8.5.5 at
-2692, Inanis 1.1.0 at 2746, Stash 21.2 at 2785, Inanis 1.2.0 at 2835, Stash
-23.0 at 2902, Stash 27.0 at 3022, Inanis 1.6.0 at 3046 and Stash 29.0 at 3101.
-Tantabus 2.0.0, Weiss 0.9, Stash 18.0, SoFCheck 0.9 beta and FoxSEE 8.2 sit
-below 2700.
+Other rungs the 40/15 list rates and a block here can build: Weiss 1.0 at 2846,
+Inanis 1.4.0 at 2920, Inanis 1.5.0 at 2993, Stash 27.0 at 3021, Topple 0.8.1 at
+3031, Inanis 1.6.0 at 3047 and Stash 29.0 at 3101. Tantabus 2.0.0, Weiss 0.9,
+Stash 18.0, SoFCheck 0.9 beta and FoxSEE 8.2 sat below 2700 on the list of 23
+September.
 
 ## Cutting a release
 
