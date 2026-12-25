@@ -498,12 +498,12 @@ impl fmt::Display for Unplayable {
 /// One position, 448 bytes aligned to a cache line: what `Board` holds a
 /// slot of for each ply, and what the evaluation and the ordering read.
 ///
-/// `squares`, `king_squares`, `key`, `pawn_key`, `eval` and `checkers`
-/// restate the piece boards and are kept in step with them by every move
-/// made. `key` also folds in the side to move, the castle rights and the en
-/// passant square. In a debug build `debug_assert_state_in_step` recomputes
-/// the first five after every move made and taken back, and `make_move`
-/// checks `checkers` beside it.
+/// `squares`, `king_squares`, `key`, `eval` and `checkers` restate the piece
+/// boards and are kept in step with them by every move made. `key` also folds
+/// in the side to move, the castle rights and the en passant square. In a
+/// debug build `debug_assert_state_in_step` recomputes the first four after
+/// every move made and taken back, and `make_move` checks `checkers` beside
+/// it.
 #[derive(Debug, PartialEq, Clone, Copy, Eq)]
 #[repr(align(64))]
 pub struct Position {
@@ -543,12 +543,6 @@ pub struct Position {
     pub(crate) eval: Accumulator,
 
     pub(crate) key: u64,
-    /// The zobrist key over both sides' pawns alone: no side to move, castle
-    /// rights or en passant square, so two positions with the same pawns
-    /// behind different pieces share it. Kept in step by every path that
-    /// moves a pawn or takes one off; a promotion takes a pawn out and puts
-    /// nothing back.
-    pub(crate) pawn_key: u64,
 }
 
 /// The position stack with the keys before it, about 117 kilobytes. The
@@ -1134,11 +1128,6 @@ impl Position {
         );
         debug_assert_eq!(self.key, self.recompute_key(), "key out of step");
         debug_assert_eq!(
-            self.pawn_key,
-            self.recompute_pawn_key(),
-            "pawn key out of step"
-        );
-        debug_assert_eq!(
             self.squares,
             self.recompute_squares(),
             "squares out of step"
@@ -1183,21 +1172,6 @@ impl Position {
         key ^= ZOBRIST.castle_key(self.castle);
         if let Some(en_passant) = self.en_passant {
             key ^= ZOBRIST.en_passant_key(en_passant.as_index());
-        }
-        key
-    }
-
-    /// The pawn key computed from the pawn boards. `pawn_key` is meant to
-    /// equal this at all times.
-    fn recompute_pawn_key(&self) -> u64 {
-        let mut key = 0;
-        for index in squares(self.pawns()) {
-            let color = if self.white.is_bit_set(index) {
-                Color::White
-            } else {
-                Color::Black
-            };
-            key ^= ZOBRIST.get_piece_key(index, Piece::Pawn, color);
         }
         key
     }
@@ -2407,8 +2381,8 @@ impl Position {
         println!();
     }
 
-    /// Put a piece on a square, with the position key, the pawn key and the
-    /// evaluation's accumulator following it on.
+    /// Put a piece on a square, with the position key and the evaluation's
+    /// accumulator following it on.
     #[inline]
     fn set_piece_index(&mut self, index: u8, piece: Piece, color: Color) {
         debug_assert!(!self.black.is_bit_set(index));
@@ -2429,12 +2403,7 @@ impl Position {
         debug_assert!(from < 64 && to < 64);
         let left = eval::row(from, piece, color);
         let arrived = eval::row(to, piece, color);
-        let moved = left.key ^ arrived.key;
-        self.key ^= moved;
-        // the pawn key uses the same randoms over the pawns alone
-        if piece == Piece::Pawn {
-            self.pawn_key ^= moved;
-        }
+        self.key ^= left.key ^ arrived.key;
         self.eval.relocate(left, arrived);
         self.relocate_bare(from, to, piece, color);
     }
@@ -2450,11 +2419,7 @@ impl Position {
     #[inline(always)]
     fn move_accumulators<const SET: bool>(&mut self, index: u8, piece: Piece, color: Color) {
         let row = eval::row(index, piece, color);
-        let piece_key = row.key;
-        self.key ^= piece_key;
-        if piece == Piece::Pawn {
-            self.pawn_key ^= piece_key;
-        }
+        self.key ^= row.key;
         self.eval.count::<SET>(row, piece);
         self.place_bare::<SET>(index, piece, color);
     }
@@ -2627,7 +2592,6 @@ impl Board {
             eval: Accumulator::EMPTY,
 
             key: INITIAL_KEY,
-            pawn_key: 0,
         };
         if board.active_color == Color::Black {
             ply += 1;
@@ -3491,142 +3455,6 @@ mod key_guess {
 }
 
 #[cfg(test)]
-mod pawn_key {
-    use super::{Board, fens, play_named};
-    use pretty_assertions::{assert_eq, assert_ne};
-
-    fn play_move(board: &mut Board, name: &str) {
-        let play = play_named(board, name);
-        assert!(board.make_move(&play), "failed to play {}", name);
-    }
-
-    /// One position and one move for each way a pawn can appear, disappear
-    /// or travel.
-    #[test]
-    fn every_pawn_event_moves_the_key_and_unmakes_back_to_it() {
-        let cases = [
-            ("4k3/8/8/8/8/8/4P3/4K3 w - - 0 1", "e2e3"),
-            ("4k3/8/8/8/8/8/4P3/4K3 w - - 0 1", "e2e4"),
-            // a pawn taking a piece, and a piece taking a pawn
-            ("4k3/8/8/8/8/3n4/4P3/4K3 w - - 0 1", "e2d3"),
-            ("4k3/8/8/8/3N4/8/4p3/4K3 w - - 0 1", "d4e2"),
-            // en passant, where the pawn taken stands behind the square
-            // landed on
-            ("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1", "e5d6"),
-            // a promotion takes a pawn out of the key and puts nothing back
-            ("4k3/P7/8/8/8/8/8/4K3 w - - 0 1", "a7a8q"),
-            ("4k3/P7/8/8/8/8/8/4K3 w - - 0 1", "a7a8n"),
-            ("1n2k3/P7/8/8/8/8/8/4K3 w - - 0 1", "a7b8q"),
-        ];
-        for (fen, name) in cases {
-            let board = Board::from_fen(fen).unwrap();
-            let mut played = board.clone();
-            play_move(&mut played, name);
-            assert_ne!(board.pawn_key, played.pawn_key, "{} in {}", name, fen);
-            assert_eq!(
-                played.pawn_key,
-                played.recompute_pawn_key(),
-                "{} in {}",
-                name,
-                fen
-            );
-            played.undo_move();
-            assert_eq!(board.pawn_key, played.pawn_key, "{} in {}", name, fen);
-        }
-    }
-
-    #[test]
-    fn a_move_that_touches_no_pawn_leaves_the_key_alone() {
-        let board = Board::from_fen(fens::MIDDLEGAME).unwrap();
-        let mut played = board.clone();
-        play_move(&mut played, "c3d5");
-        assert_ne!(board.key, played.key);
-        assert_eq!(board.pawn_key, played.pawn_key);
-    }
-
-    /// The debug build asserts this inside make_move; this says it in a
-    /// release build too.
-    #[test]
-    fn the_key_survives_every_move_of_every_position() {
-        for fen in fens::CORE {
-            let board = Board::from_fen(fen).unwrap();
-            assert_eq!(board.pawn_key, board.recompute_pawn_key(), "{}", fen);
-            for m in &board.generate_moves() {
-                let mut played = board.clone();
-                if played.make_move(m) {
-                    assert_eq!(
-                        played.pawn_key,
-                        played.recompute_pawn_key(),
-                        "{} in {}",
-                        m,
-                        fen
-                    );
-                    played.undo_move();
-                    assert_eq!(board.pawn_key, played.pawn_key, "{} in {}", m, fen);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn a_pass_leaves_the_key_alone() {
-        for fen in fens::CORE {
-            let board = Board::from_fen(fen).unwrap();
-            let mut passed = board.clone();
-            passed.make_null_move();
-            assert_eq!(passed.pawn_key, board.pawn_key, "{}", fen);
-            assert_eq!(passed.pawn_key, passed.recompute_pawn_key(), "{}", fen);
-            passed.undo_null_move();
-            assert_eq!(passed.pawn_key, board.pawn_key, "{}", fen);
-        }
-    }
-
-    #[test]
-    fn the_same_pawns_behind_different_pieces_share_a_key() {
-        let bare = Board::from_fen("4k3/pppppppp/8/8/8/8/PPPPPPPP/4K3 w - - 0 1").unwrap();
-        let full = Board::from_fen(fens::START).unwrap();
-        assert_eq!(bare.pawn_key, full.pawn_key);
-        assert_ne!(bare.key, full.key);
-    }
-
-    #[test]
-    fn nothing_but_the_pawns_is_in_the_key() {
-        let white = Board::from_fen("r3k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R w KQkq - 0 1").unwrap();
-        let black = Board::from_fen("r3k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R b KQkq - 0 1").unwrap();
-        let no_rights = Board::from_fen("r3k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R w - - 0 1").unwrap();
-        assert_ne!(white.key, black.key);
-        assert_ne!(white.key, no_rights.key);
-        assert_eq!(white.pawn_key, black.pawn_key);
-        assert_eq!(white.pawn_key, no_rights.pawn_key);
-
-        // a black pawn on d4 takes on e3, so the square is one from_fen keeps
-        let without =
-            Board::from_fen("rnbqkbnr/ppp1pppp/8/8/3pP3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1").unwrap();
-        let with = Board::from_fen("rnbqkbnr/ppp1pppp/8/8/3pP3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1")
-            .unwrap();
-        assert_ne!(without.key, with.key);
-        assert_eq!(without.pawn_key, with.pawn_key);
-    }
-
-    #[test]
-    fn a_played_position_and_a_parsed_one_agree() {
-        let mut board = Board::new();
-        for m in ["e2e4", "d7d5", "e4d5", "d8d5", "b1c3", "d5a5"] {
-            play_move(&mut board, m);
-        }
-        let parsed = Board::from_fen(&board.to_fen()).unwrap();
-        assert_eq!(board.pawn_key, parsed.pawn_key);
-        assert_ne!(board.pawn_key, Board::new().pawn_key);
-    }
-
-    #[test]
-    fn a_board_with_no_pawns_has_no_key() {
-        let board = Board::from_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1").unwrap();
-        assert_eq!(board.pawn_key, 0);
-    }
-}
-
-#[cfg(test)]
 mod perft {
     use super::{Board, fens};
     use pretty_assertions::assert_eq;
@@ -3741,11 +3569,6 @@ mod in_step {
             board.key,
             board.recompute_key(),
             "the key is not this position"
-        );
-        prop_assert_eq!(
-            board.pawn_key,
-            board.recompute_pawn_key(),
-            "the pawn key is not this structure"
         );
         prop_assert_eq!(
             board.eval,

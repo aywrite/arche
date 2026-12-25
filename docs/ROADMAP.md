@@ -171,8 +171,8 @@ since replaced them.
   sampler's records (the raw evaluation's clearance of beta, the correction
   offset, the depth and the reference outcome), chooses a corrected margin on
   held-out positions before any games, and measures correcting the leaf and
-  correcting the gates separately before together. The pawn key the arm was
-  built on landed on its own.
+  correcting the gates separately before together. The board no longer keeps
+  the pawn key the arm was built on.
 
   That re-ask was run in November 2026 on another key: a table of 64 entries a side, by the
   size of the pair term's accumulator, kept through a game. The gates were closed offline.

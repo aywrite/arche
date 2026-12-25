@@ -25,27 +25,26 @@ plus the answer of a small neural net.
 
 ## Code map: arche-core
 
-- **board.rs**: The position and the rules. Holds the piece bitboards plus
-  some state that could be recomputed from them but would be too slow to: an
-  array of what stands on each square, the zobrist key, a second key over the
-  pawns alone, the evaluation's running totals (material, the piece square
-  score and the net's hidden layer), the pieces giving
-  check and each side's king square. That is the position, 448 bytes, and the
-  board is a stack of 256 of them by ply with a ring of the keys before each
-  (read by the repetition rule). A make copies the current position into the next slot
-  and plays the move there, placing every piece through one function that
-  keeps the derived state in sync; the unmake steps the ply back. Debug
-  builds recompute the derived state from scratch after every make and unmake
-  and assert it matches, so a bug in an incremental update fails tests instead
-  of misevaluating quietly. It holds no weight: the evaluation keeps
-  those and reads the board through `pub(crate)` accessors. Move generation also lives here, each list with
-  its captures first so the ordering keys only those. It is pseudo-legal:
-  moves are generated without checking whether they leave the king in check,
-  and `make_move` rejects the ones that do. When already in check the list is
-  first filtered down to moves that could address the check, which saves
-  sorting and playing moves that would only be rejected. Two questions the
-  search asks about a move before making it are answered here as well: what a
-  swap on its square is worth, and whether it gives check.
+- **board.rs**: The position and the rules. Holds the piece bitboards plus some
+  state that could be recomputed from them but would be too slow to: an array
+  of what stands on each square, the zobrist key, the evaluation's running
+  totals (material, the piece square score and the net's hidden layer), the
+  pieces giving check and each side's king square. That is the position, 448
+  bytes, and the board is a stack of 256 of them by ply with a ring of the keys
+  before each (read by the repetition rule). A make copies the current position
+  into the next slot and plays the move there, placing every piece through one
+  function that keeps the derived state in sync; the unmake steps the ply back.
+  Debug builds recompute the derived state from scratch after every make and
+  unmake and assert it matches, so a bug in an incremental update fails tests
+  instead of misevaluating quietly. It holds no weight: the evaluation keeps
+  those and reads the board through `pub(crate)` accessors. Move generation
+  also lives here, each list with its captures first so the ordering keys only
+  those. It is pseudo-legal: moves are generated without checking whether they
+  leave the king in check, and `make_move` rejects the ones that do. When
+  already in check the list is first filtered down to moves that could address
+  the check, which saves sorting and playing moves that would only be rejected.
+  Two questions the search asks about a move before making it are answered here
+  as well: what a swap on its square is worth, and whether it gives check.
 - **swap_table.rs**: What a swap wins when no slider can join it from
   behind, by capturer and each side's attackers counted by value. Built at
   compile time; `see` reads it and walks the swap only when it cannot.
