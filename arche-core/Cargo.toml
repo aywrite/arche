@@ -16,8 +16,9 @@ bench = false #https://bheisler.github.io/criterion.rs/book/faq.html#cargo-bench
 # `set_len` and into its unchecked quiet buffer, the static exchange gain
 # array's `assume_init`, the `madvise` that asks for the transposition
 # table's huge pages, the table's SSE load of a bucket's key slices, its
-# unchecked bucket reads and its prefetch, and the ordering's SSE blocks
-# (the quiet keys, the pick and the rank). Each carries a SAFETY note;
+# unchecked bucket reads and its prefetch, the ordering's SSE blocks (the
+# quiet keys, the pick and the rank), and the net's AVX2 leaf (its call and
+# its loads). Each carries a SAFETY note;
 # nothing checks mechanically that the argument keeps holding. This lint is
 # the half a compiler can check: without it the body of an `unsafe fn` is
 # unsafe throughout, so a new unsafe operation inside one needs no block
