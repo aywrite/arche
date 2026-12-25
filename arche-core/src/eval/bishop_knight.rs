@@ -9,7 +9,6 @@
 //! drive the king to an edge but say nearly the same of all four corners, and
 //! they hold the mating king in the middle.
 
-use super::passer_squares::steps;
 use crate::board::{LIGHT_SQUARES, Position};
 use crate::misc::Color;
 
@@ -37,6 +36,14 @@ fn distance(king: u8, light: bool) -> i32 {
     (file + rank).min(14 - file - rank)
 }
 
+/// The king distance between two squares: the more of the rank and file
+/// steps between them.
+fn steps(a: u8, b: u8) -> i32 {
+    let files = (a % 8).abs_diff(b % 8);
+    let ranks = (a / 8).abs_diff(b / 8);
+    files.max(ranks).into()
+}
+
 /// The side with a bishop and a knight against a bare king, and nothing for
 /// any other material.
 fn mating(board: &Position) -> Option<Color> {
@@ -62,7 +69,7 @@ pub(crate) fn fold(board: &Position) -> i32 {
     let light = board.bishops() & LIGHT_SQUARES != 0;
     let (king, bare) = (board.king_index(strong), board.king_index(!strong));
     let corner = FURTHEST - distance(bare, light);
-    let kings = FURTHEST - i32::from(steps(king.into(), bare.into()));
+    let kings = FURTHEST - steps(king, bare);
     strong.sign() * (STEP * corner + APPROACH * kings)
 }
 

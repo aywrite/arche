@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Andrew Wright
 
-//! A small neural net, added to the rest of the evaluation as a correction.
+//! A small neural net, added to material and the piece square tables.
 //!
-//! One hidden layer of [`WIDTH`] lanes, kept for each side of the board. The
-//! inputs are the pair term's features ([`feature`]): a piece of one colour
-//! on one square, seen from one side. A lane is its bias and the weights of
-//! the pieces standing, so a move adds and subtracts a few rows, and the leaf
-//! reads
+//! One hidden layer of [`WIDTH`] lanes, kept for each side of the board. An
+//! input is a piece of one colour on one square, seen from one side
+//! ([`feature`]). A lane is its bias and the weights of the pieces standing, so
+//! a move adds and subtracts a few rows, and the leaf reads
 //!
 //! ```text
 //!   v = lane held to 0..255
@@ -18,14 +17,16 @@
 //! in centipawns for the side to move, whose lanes come first. Input weights
 //! are stored × 255 and output weights × 64.
 //!
-//! The weights are fitted on the engine's own games, on the evaluation plus
-//! the answer, so a change to another term leaves them fitted to something
-//! else. [`FILE`] is written by the trainer, little endian and with no header:
-//! the input weights by feature, the biases, the output weights by row and
-//! side and then an `i32` output bias a row.
+//! The weights are fitted on the engine's own games, on material and the
+//! tables plus the answer, so a change to either leaves them fitted to
+//! something else. [`FILE`] is written by the trainer, little endian and with
+//! no header: the input weights by feature, the biases, the output weights by
+//! row and side and then an `i32` output bias a row.
 
-use super::factors::{FEATURES, feature};
 use crate::misc::{Color, Piece};
+
+/// Own and other side, six pieces, sixty four squares.
+const FEATURES: usize = 2 * 6 * 64;
 
 /// Lanes a side.
 pub(crate) const WIDTH: usize = 64;
@@ -129,6 +130,22 @@ const fn in_range() -> bool {
 
 const _: () = assert!(in_range(), "a legal position could overflow the net");
 
+/// The feature a piece sets, seen from `perspective`:
+/// `(0 if own else 384) + piece × 64 + square`, the square flipped by rank for
+/// black.
+const fn feature(perspective: Color, index: u8, piece: Piece, color: Color) -> usize {
+    let square = match perspective {
+        Color::White => index,
+        Color::Black => index ^ 56,
+    } as usize;
+    let side = if color as usize == perspective as usize {
+        0
+    } else {
+        384
+    };
+    side + piece as usize * 64 + square
+}
+
 /// The input weights of one piece on one square, as black sees it and as
 /// white does, for `eval::Row`.
 pub(crate) const fn weights(square: u8, piece: Piece, color: Color) -> [[i16; WIDTH]; 2] {
@@ -149,7 +166,9 @@ pub(crate) const fn weights(square: u8, piece: Piece, color: Color) -> [[i16; WI
 /// The hidden layer before it is clipped, for each side of the board, by
 /// `Color`.
 ///
-/// The lanes wrap rather than check, for the reason `factors::Machine` gives.
+/// The lanes wrap rather than check: a position with more pieces than a
+/// legal one can stand (a fen can state one) scores wrongly rather than
+/// panicking in a debug build.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub(crate) struct Net([[i16; WIDTH]; 2]);
 
@@ -284,7 +303,7 @@ mod answers {
     use super::{FEATURES, INPUT_ONE, Net, OUTPUT_BIASES, OUTPUTS, feature, input, row_for};
     use crate::board::Board;
     use crate::eval::{pieces_of, suite_fens};
-    use crate::misc::Color;
+    use crate::misc::{Color, Piece};
     use pretty_assertions::assert_eq;
     use std::collections::HashSet;
 
@@ -343,5 +362,35 @@ mod answers {
                 Net::of(pieces_of(&board)).score(board.active_color, board.occupied().count_ones());
             assert_eq!(ours, theirs, "{}", fen);
         }
+    }
+
+    /// Worked by hand from the definition the net was fitted against,
+    /// since every path in the engine reads this one function and would agree
+    /// with each other about a wrong index.
+    #[test]
+    fn a_feature_is_the_side_the_piece_and_the_square_seen_from_a_perspective() {
+        // e8 is 60 and e1 is 4
+        assert_eq!(
+            feature(Color::Black, 60, Piece::King, Color::Black),
+            5 * 64 + 4
+        );
+        assert_eq!(
+            feature(Color::White, 60, Piece::King, Color::Black),
+            384 + 5 * 64 + 60
+        );
+        assert_eq!(
+            feature(Color::White, 4, Piece::King, Color::White),
+            5 * 64 + 4
+        );
+        assert_eq!(
+            feature(Color::Black, 4, Piece::King, Color::White),
+            384 + 5 * 64 + 60
+        );
+        // a white pawn on a2 from each side
+        assert_eq!(feature(Color::White, 8, Piece::Pawn, Color::White), 8);
+        assert_eq!(
+            feature(Color::Black, 8, Piece::Pawn, Color::White),
+            384 + 48
+        );
     }
 }

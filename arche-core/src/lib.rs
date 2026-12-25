@@ -17,6 +17,7 @@ mod misc;
 mod ordering;
 mod play;
 mod psqt;
+pub mod quiet;
 pub mod recorder;
 pub mod reduction;
 pub mod residual;
@@ -24,7 +25,6 @@ pub mod strategy;
 mod swap_table;
 pub mod tactics;
 mod transposition;
-pub mod tune;
 mod value;
 mod zobrist;
 

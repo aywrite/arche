@@ -571,9 +571,8 @@ mod tests {
         assert_eq!(column("score"), position.score.to_string());
         assert_eq!(column("refused"), position.refused_cutoffs.to_string());
 
-        // a ply deeper than the refusing run: at seven, once the passed pawn
-        // squares were scored, the test rank's tree met no tainted entry to
-        // trust
+        // a ply deeper than the refusing run, since whether a tree this small
+        // meets a tainted entry to trust turns on the evaluation
         let trusting = SearchConfig::with_taint("trust").expect("trust is a policy");
         let trusted = run_suite(&suite, 8, 1 << 20, trusting);
         assert!(
@@ -586,10 +585,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(
-        feature = "machine-test",
-        ignore = "pins a search made with the shipped factor table, which the test rank replaces"
-    )]
     fn the_table_figures_have_not_moved() {
         // the figures the search counts at each probe and store, pinned
         // exactly on one small position, so a site that stops counting, or
@@ -615,9 +610,9 @@ mod tests {
                 figures(skipping),
             ],
             [
-                [124_902, 6_018, 18_651, 301, 0, 148, 0],
-                [10_999, 836, 2_742, 24, 4, 0, 0],
-                [11_062, 839, 2_739, 1, 0, 0, 9],
+                [165_116, 6_555, 21_305, 455, 0, 187, 0],
+                [18_300, 1_880, 4_557, 49, 15, 0, 0],
+                [20_375, 2_133, 4_993, 1, 0, 0, 30],
             ],
             "nodes, cutoffs, stores, tainted, tcuts, refused, skipped"
         );
@@ -819,10 +814,6 @@ mod tests {
     /// them in the same commit, from `arche bench`, so the diff states how
     /// much of each tree the engine now looks at.
     #[test]
-    #[cfg_attr(
-        feature = "machine-test",
-        ignore = "pins a search made with the shipped factor table, which the test rank replaces"
-    )]
     fn node_counts_have_not_moved() {
         let report = run_suite(&positions(), DEPTH, TABLE_BYTES, SearchConfig::default());
         let counted: Vec<(&str, u64)> = report
@@ -833,24 +824,24 @@ mod tests {
         assert_eq!(
             counted,
             vec![
-                ("start", 729_454),
-                ("italian", 379_300),
-                ("ruy lopez", 468_489),
-                ("kiwipete", 1_121_647),
-                ("perft 4", 890_020),
-                ("promotions", 1_010_618),
-                ("middlegame", 590_185),
-                ("sharp middlegame", 373_214),
-                ("bratko kopec 1", 11_070),
-                ("wac 4", 1_339),
-                ("rook and pawns", 150_311),
-                ("tarrasch", 80_891),
-                ("lucena", 321_986),
-                ("philidor", 197_834),
-                ("minor endgame", 169_724),
-                ("queen endgame", 1_080_392),
-                ("king and pawn", 37_812),
-                ("trebuchet", 29_834),
+                ("start", 478_711),
+                ("italian", 609_072),
+                ("ruy lopez", 396_642),
+                ("kiwipete", 802_768),
+                ("perft 4", 596_517),
+                ("promotions", 1_375_634),
+                ("middlegame", 412_925),
+                ("sharp middlegame", 473_149),
+                ("bratko kopec 1", 9_027),
+                ("wac 4", 1_592),
+                ("rook and pawns", 221_969),
+                ("tarrasch", 145_518),
+                ("lucena", 205_892),
+                ("philidor", 316_145),
+                ("minor endgame", 73_959),
+                ("queen endgame", 763_736),
+                ("king and pawn", 52_204),
+                ("trebuchet", 27_001),
             ]
         );
     }
@@ -862,10 +853,6 @@ mod tests {
     /// what it keeps shows here less). It stays at five when the bench's
     /// depth is raised.
     #[test]
-    #[cfg_attr(
-        feature = "machine-test",
-        ignore = "pins a search made with the shipped factor table, which the test rank replaces"
-    )]
     fn reference_node_counts_have_not_moved() {
         const REFERENCE_DEPTH: u8 = 5;
         let report = run_suite(
@@ -882,24 +869,24 @@ mod tests {
         assert_eq!(
             counted,
             vec![
-                ("start", 72_751),
-                ("italian", 231_798),
-                ("ruy lopez", 91_571),
-                ("kiwipete", 173_838),
-                ("perft 4", 191_409),
-                ("promotions", 94_251),
-                ("middlegame", 158_447),
-                ("sharp middlegame", 209_954),
-                ("bratko kopec 1", 5_762),
-                ("wac 4", 653),
-                ("rook and pawns", 11_942),
-                ("tarrasch", 21_133),
-                ("lucena", 20_888),
-                ("philidor", 20_625),
-                ("minor endgame", 21_693),
-                ("queen endgame", 177_530),
-                ("king and pawn", 2_186),
-                ("trebuchet", 1_278),
+                ("start", 68_073),
+                ("italian", 118_705),
+                ("ruy lopez", 222_530),
+                ("kiwipete", 182_945),
+                ("perft 4", 166_451),
+                ("promotions", 96_699),
+                ("middlegame", 158_729),
+                ("sharp middlegame", 195_749),
+                ("bratko kopec 1", 6_007),
+                ("wac 4", 735),
+                ("rook and pawns", 26_939),
+                ("tarrasch", 21_007),
+                ("lucena", 26_917),
+                ("philidor", 40_736),
+                ("minor endgame", 22_869),
+                ("queen endgame", 109_624),
+                ("king and pawn", 2_580),
+                ("trebuchet", 867),
             ]
         );
     }

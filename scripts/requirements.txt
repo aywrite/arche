@@ -6,4 +6,3 @@ pytest~=9.1
 pyyaml~=6.0
 # the same release the lichess image builds the opening book with
 chess~=1.11
-numpy~=2.5
