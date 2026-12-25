@@ -17,6 +17,7 @@ mod cache;
 pub(crate) mod factors;
 mod king_attack;
 mod mobility;
+mod net;
 mod passer_squares;
 mod pawn_structure;
 mod shelter;
@@ -61,6 +62,8 @@ pub(crate) struct Row {
     /// The piece's material, signed from white's side like `psqt`.
     pub(crate) material: i32,
     pub(crate) key: u64,
+    /// The net's input weights as black sees the piece and as white does.
+    pub(crate) net: [[i16; net::WIDTH]; 2],
 }
 
 pub(crate) static ROWS: [Row; 768] = rows();
@@ -72,6 +75,7 @@ const fn rows() -> [Row; 768] {
         psqt: 0,
         material: 0,
         key: 0,
+        net: [[0; net::WIDTH]; 2],
     };
     let mut out = [empty; 768];
     let mut table = 0;
@@ -110,6 +114,7 @@ const fn rows() -> [Row; 768] {
                 Color::White => material,
                 Color::Black => -material,
             };
+            row.net = net::weights(square as u8, piece, color);
             row.key = crate::zobrist::Zobrist::TABLE.piece_key_at(table, square);
             square += 1;
         }
@@ -312,17 +317,32 @@ impl Memo for Caches {
 /// the walk out for a zero weight, so at a constant false the walk neither
 /// counts nor weighs the ring.
 ///
+/// The net's answer is added last, outside the taper.
+///
 /// Material that cannot mate reads zero before any of it, and the bishop and
 /// knight mate has a term added after it, in [`minors_alone`]. Neither is a
-/// sum over the weights, so `tune::run` turns such positions away. The checks
-/// sit here rather than at the node because the late move gate, the tuner's
+/// sum over the weights, so `tune::run` turns such positions away. The net is
+/// not asked where only minors are left, so the zero and the mate stay as they
+/// are. The checks sit here rather than at the node because the late move gate, the tuner's
 /// walk and the instruments all read this function.
 #[inline]
 fn sum(board: &Position, memo: &mut impl Memo) -> Score {
     if board.pawns() | board.rooks() | board.queens() == 0 {
         return minors_alone(board);
     }
-    terms(board, memo)
+    let pieces = board.occupied().count_ones();
+    let net = board.eval.net.score(board.active_color, pieces) as Score;
+    // wraps for a fen of more pieces than a game can have, as `terms` does
+    terms(board, memo).wrapping_add(net)
+}
+
+/// The score with the net's answer left out, which is what the tuner's
+/// weights are fitted on.
+pub(crate) fn without_net(board: &Position) -> Score {
+    if board.pawns() | board.rooks() | board.queens() == 0 {
+        return minors_alone(board);
+    }
+    linear(board)
 }
 
 /// The score where neither side has anything but minors. Out of line, so that
@@ -459,6 +479,8 @@ pub(crate) struct Accumulator {
     phase: i32,
     /// The pair term's sums, which take no room when it is off.
     machine: factors::Machine,
+    /// The net's hidden layer.
+    net: net::Net,
 }
 
 impl Accumulator {
@@ -475,6 +497,7 @@ impl Accumulator {
         psqt: 0,
         phase: 0,
         machine: factors::Machine::EMPTY,
+        net: net::Net::EMPTY,
     };
 
     /// Count a piece on to or off of a square, from its row. The row's pair
@@ -492,6 +515,7 @@ impl Accumulator {
             self.material -= row.material;
         }
         self.machine.count::<SET>(row);
+        self.net.count::<SET>(row);
     }
 
     /// A piece moving between two squares, from the two squares' rows:
@@ -503,6 +527,7 @@ impl Accumulator {
     pub(crate) fn relocate(&mut self, left: &Row, arrived: &Row) {
         self.psqt += arrived.psqt - left.psqt;
         self.machine.relocate(left, arrived);
+        self.net.relocate(left, arrived);
     }
 
     /// The accumulator the position deserves, computed from the board, for
@@ -519,6 +544,7 @@ impl Accumulator {
             recomputed.phase += PHASE_WEIGHTS[piece as usize];
         }
         recomputed.machine = factors::Machine::of(pieces_of(board));
+        recomputed.net = net::Net::of(pieces_of(board));
         recomputed
     }
 
@@ -590,7 +616,7 @@ mod evaluate {
     use super::{
         Board, Caches, Memo, PawnCache, ShelterCache, TERMS, TOTAL_PHASE, eval, eval_cached,
         factors, king_attack, mobility, passer_squares, pawn_structure, pieces_of, shelter,
-        suite_fens, tempo, weigh,
+        suite_fens, tempo, weigh, without_net,
     };
     use crate::board::fens;
     use crate::misc::{Color, File, Piece, coordinate_to_index};
@@ -658,7 +684,9 @@ mod evaluate {
     /// of the opponent's view of it but for the tempo. Handing over the move
     /// hands over the tempo, so the two views differ by twice its weight at
     /// the position's phase, and by a centipawn either way where the one
-    /// divide truncates the two numerators differently.
+    /// divide truncates the two numerators differently. The net is left out:
+    /// it reads the two sides through weights of their own, so what it adds is
+    /// not one side's the negative of the other's.
     #[test]
     fn material_stays_counted_and_the_eval_stays_antisymmetric() {
         for fen in fens::CORE {
@@ -673,9 +701,9 @@ mod evaluate {
                         m,
                         fen
                     );
-                    let score = i32::from(eval(&board));
+                    let score = i32::from(without_net(&board));
                     board.active_color = !board.active_color;
-                    let passed = i32::from(eval(&board));
+                    let passed = i32::from(without_net(&board));
                     board.active_color = !board.active_color;
                     let phase = board.eval.phase();
                     let tempo = tempo::weight(0);
@@ -701,7 +729,9 @@ mod evaluate {
 
     /// The assertions above hold whichever way up the piece square tables are,
     /// because both colours read them the same way and the symmetry survives.
-    /// These say which way is up, a colour at a time.
+    /// These say which way is up, a colour at a time. The net is left out: it
+    /// prices a pawn by the kings too, and on this board a pawn on the
+    /// seventh with the other king in front of it reads below one at home.
     #[test]
     fn a_pawn_is_worth_more_the_closer_it_is_to_promoting() {
         for (advanced, home) in [
@@ -717,10 +747,10 @@ mod evaluate {
             let advanced = Board::from_fen(advanced).unwrap();
             let home = Board::from_fen(home).unwrap();
             assert!(
-                eval(&advanced) > eval(&home),
+                without_net(&advanced) > without_net(&home),
                 "the advanced pawn scored {} and the one at home {}",
-                eval(&advanced),
-                eval(&home)
+                without_net(&advanced),
+                without_net(&home)
             );
         }
     }
@@ -787,8 +817,8 @@ mod evaluate {
     /// more for a distant king. So the order is asked of the three together.
     /// It is exact at zero, which is what makes the free path's 89 the least
     /// weight that does it. The pair term and the king shelter also move with
-    /// the pawn and are not in it. In the whole evaluation 1,466 of the
-    /// placements still fall, by up to 50.
+    /// the pawn and are not in it. In the whole evaluation, before it had
+    /// the net, 1,466 of the placements still fell, by up to 50.
     #[test]
     fn a_free_passer_on_the_seventh_is_worth_no_less_than_on_the_sixth() {
         let (least, read) = least_gain(6);
@@ -895,8 +925,8 @@ mod evaluate {
     /// The point of tapering: the same king on the same square is scored
     /// differently depending on what is left on the board. Each pair below
     /// differs by the king's square and nothing else, material included, and
-    /// the pair term is taken out because it is not tapered, so the
-    /// difference is what the phase weighs, and what is pinned is the
+    /// the pair term and the net are left out because they are not tapered, so
+    /// the difference is what the phase weighs, and what is pinned is the
     /// direction the score moves in as the board empties, which a phase read
     /// the wrong way round would reverse.
     #[test]
@@ -907,7 +937,7 @@ mod evaluate {
         // with white to move
         fn tapered(fen: &str) -> i32 {
             let board = Board::from_fen(fen).unwrap();
-            i32::from(eval(&board)) - factors::Machine::of(pieces_of(&board)).score()
+            i32::from(without_net(&board)) - factors::Machine::of(pieces_of(&board)).score()
         }
         fn centre_over_corner(centre: &str, corner: &str) -> i32 {
             tapered(centre) - tapered(corner)
@@ -1252,7 +1282,10 @@ mod evaluate {
             + king_attack::fold(&board)
             + tempo::fold(&board)
             + passer_squares::fold(&board, passer_squares::passers(&board));
-        assert_eq!(eval(&board), board.eval.score(board.active_color, leaf));
+        assert_eq!(
+            without_net(&board),
+            board.eval.score(board.active_color, leaf)
+        );
     }
 
     /// Holds [`super::attack_score`] to [`mobility::counts_of`] and

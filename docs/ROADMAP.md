@@ -117,6 +117,12 @@ worth doing.
   none of its three margins resolved a gain in 6,000 games (below). The pair term costs
   4.4% of the bench's nodes a second, under the 5%, and 7.6% of the nodes a second in
   the games that measured it at +95 ±19 (6ce33d3), over it
+- quiescence's delta margins (`DELTA_MARGIN` and `QUEEN_DELTA_MARGIN`) were measured
+  before the evaluation had the net. A capture moves the net's answer as well as the
+  material, and on the suites 33 of the 164 queen captures now gain more than the
+  queen's margin allows, so some are skipped that would have reached alpha. Quiet
+  futility was measured before it too, and turning it off no longer adds nodes at depths
+  three to five. These margins are to be measured again with the net in
 - on 1,812 games a held-out loss could not resolve a fit of the piece square tables one
   way or the other, so an sprt decided the re-tune. Measured 2026-09-10 over those games,
   100,726 quiet positions across 1,807 of them: the weights then shipped score 0.093561 on

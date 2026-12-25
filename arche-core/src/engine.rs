@@ -83,8 +83,9 @@ const DELTA_MARGIN: Score = 200;
 // above her material: taking one off each of the suites' positions moves
 // that term by 140 on average, so her margin is wider by that much. The
 // term gives a knight, a bishop or a rook about 60, which `DELTA_MARGIN`
-// has room for in all but a few captures. A refit of the pair term should
-// measure the figure again.
+// has room for in all but a few captures. Both margins were measured before
+// the evaluation had the net, which moves more captures past them, so they are
+// to be measured again.
 const QUEEN_DELTA_MARGIN: Score = DELTA_MARGIN + 140;
 // How far either side of the previous iteration's score the root opens.
 // Thirty came from a bench node sweep at depth nine (5902681 has the

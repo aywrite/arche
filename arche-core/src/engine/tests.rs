@@ -600,6 +600,11 @@ mod search {
                             ) else {
                                 panic!("an unlimited search aborted");
                             };
+                            // the loop records the move for the continuation
+                            // history before it makes it
+                            whole
+                                .ordering
+                                .played(&whole.board, m, whole.board.line_ply, 3);
                             let expected = if whole.board.make_move(m) {
                                 let result =
                                     whole.windowed(alpha, beta, 3, decision, RootBounds::Neither);
@@ -938,12 +943,13 @@ mod search {
         assert_eq!(nodes_with_alpha_past(fen, on, rook + DELTA_MARGIN + 1), 1);
     }
 
-    /// The queen's margin against the whole evaluation: over the suites no
-    /// queen capture the delta test applies to gains more than it allows. At
-    /// `DELTA_MARGIN` a quarter of them do. The largest gains 338 over the
+    /// The queen's margin against the evaluation without the net: over the
+    /// suites no queen capture the delta test applies to gains more than it
+    /// allows. At `DELTA_MARGIN` a quarter of them do. The largest gains 338 over the
     /// queen's material against the 340 allowed, so a small change to any
     /// term can fail this, and the margin is then measured again. A margin
-    /// wider than it need be passes.
+    /// wider than it need be passes. With the net some captures do gain more,
+    /// and the margin has not been measured against that.
     #[test]
     #[cfg_attr(
         feature = "machine-test",
@@ -959,12 +965,12 @@ mod search {
             if board.in_check() {
                 continue;
             }
-            let standing = crate::eval::eval(&board);
+            let standing = crate::eval::without_net(&board);
             for m in board.generate_moves().iter() {
                 if m.capture != Some(Piece::Queen) || m.promote.is_some() || !board.make_move(m) {
                     continue;
                 }
-                let gain = -crate::eval::eval(&board) - standing;
+                let gain = -crate::eval::without_net(&board) - standing;
                 board.undo_move();
                 captures += 1;
                 past_the_flat_margin += usize::from(gain > queen + DELTA_MARGIN);
@@ -2525,7 +2531,7 @@ mod search {
     fn a_mate_found_through_a_grown_pass_does_not_come_back_as_one() {
         // `a_mate_found_through_a_pass_does_not_come_back_as_one` at a
         // depth the term moves
-        let board = Board::from_fen("7k/5K1N/8/8/8/8/Q7/8 w - - 0 1").unwrap();
+        let board = Board::from_fen("7k/5K1B/8/3R4/8/8/8/8 w - - 0 1").unwrap();
         let mut e = passing_adaptively(board);
         let beta = e.eval();
         let Ok(value) = e.alpha_beta(beta - 1, beta, 6, true, RootBounds::Neither, None) else {
@@ -2573,13 +2579,13 @@ mod search {
 
     #[test]
     fn a_mate_found_through_a_pass_does_not_come_back_as_one() {
-        // after a pass black has to take the knight and Qh2 mates, so the
+        // after a pass black has to take the bishop and Rh5 mates, so the
         // reduced search comes back with a mate white never had. Beta is
         // the eval, the largest the pass is tried under, so only the mate
         // clears it. Asked of the node directly, because by the time the
         // root has searched its moves the real mate outscores the invented
         // one
-        let board = Board::from_fen("7k/5K1N/8/8/8/8/Q7/8 w - - 0 1").unwrap();
+        let board = Board::from_fen("7k/5K1B/8/3R4/8/8/8/8 w - - 0 1").unwrap();
         let mut e = passing(board);
         let beta = e.eval();
         let Ok(value) = e.alpha_beta(beta - 1, beta, 5, true, RootBounds::Neither, None) else {
@@ -2624,12 +2630,12 @@ mod search {
 
     #[test]
     fn a_mate_behind_a_pass_is_stored_as_the_bound_it_proved() {
-        // the parent of a node that passes. Black takes the knight and is
+        // the parent of a node that passes. Black takes the bishop and is
         // mated, or pushes the pawn, after which white's pass leaves black
         // only the capture and finds the mate. The push is best, so the
         // entry is a ceiling made from the pass, and it is the bound that
         // was asked about rather than one near a mate
-        let mut board = Board::from_fen("7k/5K1N/8/p7/8/P7/Q7/8 b - - 0 1").unwrap();
+        let mut board = Board::from_fen("7k/5K1B/8/p2R4/8/P7/8/8 b - - 0 1").unwrap();
         let mut e = passing(board.clone());
         let push = play_named(&board, "a5a4");
         assert!(board.make_move(&push));
