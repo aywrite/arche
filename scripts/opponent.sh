@@ -96,11 +96,16 @@ tantabus_build() {
 # Weiss. Fathom is vendored, so a shallow clone is enough. The default
 # target's flags name the machine they are built on, dropped here as in the
 # tantabus block. Popcount is kept because the rated version is a popcount
-# build; pext is not, since the runner may lack bmi2. This target leaves the
-# binary beside the sources rather than in ../bin.
+# build; pext is not, since the runner may lack bmi2. The bench-basic target
+# leaves the binary beside the sources rather than in ../bin. 2.0 has no such
+# target, and its basic one does the same.
 REPOSITORY[weiss]=https://github.com/TerjeKir/weiss.git
 weiss_build() {
-    make -C src bench-basic CFLAGS="-std=gnu11 -O3 -flto -msse3 -mpopcnt" > /dev/null
+    local target=basic
+    if grep -q '^bench-basic:' src/makefile; then
+        target=bench-basic
+    fi
+    make -C src "$target" CFLAGS="-std=gnu11 -O3 -flto -msse3 -mpopcnt" > /dev/null
     echo src/weiss
 }
 
@@ -174,6 +179,62 @@ texel_build() {
         -DUSE_POPCNT=ON -DUSE_CTZ=ON -DUSE_PREFETCH=ON > /dev/null
     cmake --build build -j"$(nproc)" --target texel > /dev/null
     echo build/texel
+}
+
+# Black Marlin, a single rust crate whose network is in the repository and is
+# compiled in under the nnue feature, without which it plays on something
+# weaker. Its makefile asks for target-cpu=native, given here as the avx2
+# level, which is what ccrl tests with and what every runner has. Its tags
+# carry no v, so a pin is 4.0.
+REPOSITORY[blackmarlin]=https://github.com/jnlt3/blackmarlin.git
+blackmarlin_build() {
+    RUSTFLAGS="-C target-cpu=x86-64-v3" \
+        cargo build --release --quiet --features nnue
+    echo target/release/blackmarlin
+}
+
+# Combusken, a Go module whose main package is the root. Its network is Go
+# source, and Fathom is vendored and built through cgo, so it wants a c
+# compiler too. It has no go.sum, which go now refuses to build without, so
+# go is let write one: the one dependency is pinned in go.mod, and go checks
+# it against its public checksum database. Fathom's tbchess.c is meant to be
+# included by tbprobe.c. cgo compiles it alone as well, where it calls
+# functions it has not declared, which gcc made an error in 14.
+REPOSITORY[combusken]=https://github.com/mhib/combusken.git
+combusken_build() {
+    CGO_CFLAGS="-O2 -g -std=gnu17 -Wno-error=implicit-function-declaration" \
+        go build -mod=mod -o combusken combusken.go
+    echo combusken
+}
+
+# Xiphos. Its sse target is the plain x86-64 with popcount, and pext is left
+# out as in the weiss block. Its globals are defined in a header, so it is
+# given -fcommon as in the badchessengine block, beside its own flags. Its
+# headers declare functions with empty brackets, which c23, the default from
+# gcc 15, reads as taking nothing, so it is given the standard before.
+REPOSITORY[xiphos]=https://github.com/milostatarevic/xiphos.git
+xiphos_build() {
+    make sse CFLAGS="-std=gnu17 -O3 -flto -Wall -fcommon" > /dev/null
+    echo xiphos-sse
+}
+
+# Ethereal. Fathom is vendored. The popcnt target's flags name the machine
+# they are built on, dropped here as in the weiss block. Its older tags are
+# spelled with a capital, so a pin is V12.00.
+REPOSITORY[ethereal]=https://github.com/AndyGrant/Ethereal.git
+ethereal_build() {
+    make -C src popcnt CFLAGS="-DNDEBUG -O3 -std=gnu11 -flto" > /dev/null
+    echo src/Ethereal
+}
+
+# akimbo, a single rust crate with no dependencies, whose network is in the
+# repository and is compiled in. These are the flags of the avx2 binary its
+# makefile releases, rather than the native ones of its default target.
+REPOSITORY[akimbo]=https://github.com/JacquesRW/akimbo.git
+akimbo_build() {
+    RUSTFLAGS="-C target-cpu=x86-64-v2 -C target-feature=+avx2" \
+        cargo build --release --quiet
+    echo target/release/akimbo
 }
 
 # An engine with a repository and no build, or the reverse, is not listed, so
