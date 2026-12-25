@@ -60,7 +60,24 @@ fn measure(instrument: &Instrument, params: &Params) -> ExitCode {
     }
 }
 
+/// The stack the engine runs on. A board is 130 kilobytes and is moved by
+/// value in a few places on the way to its box, which takes more than the
+/// megabyte a windows program's main thread is given.
+const STACK_BYTES: usize = 8 * 1024 * 1024;
+
 fn main() -> ExitCode {
+    std::thread::Builder::new()
+        .name("engine".to_string())
+        .stack_size(STACK_BYTES)
+        .spawn(run)
+        .expect("the engine's thread could not be started")
+        .join()
+        // the panic has been printed, and 101 is what one on the main
+        // thread exits with
+        .unwrap_or(ExitCode::from(101))
+}
+
+fn run() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let line = args.join(" ");
     let params = Params::of(&line);

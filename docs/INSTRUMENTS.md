@@ -483,14 +483,16 @@ each one's evaluation is made of.
 
 The evaluation is material plus a tapered piece square score plus the tapered
 leaf terms, which are linear in the numbers they are read from, plus an
-untapered pair term, which is not. So a position's score is a dot product of
-the position against the weights, plus that term. A row is the position's half
-of the dot product (for every weight the position touches, the integer that
-weight is multiplied by) and the term's score. The weights are a flat
-vector: the 384 midgame table entries, the 384 endgame ones in the same order,
-the six material values, then each leaf term's midgame weights followed by its
-endgame weights. A slot's table entry is a square as black sees it, because
-black reads the tables as they are written.
+untapered pair term, which is not. The net is added to that and is left out
+here: these rows, and the scores in them, are of the evaluation without it. So
+a position's score is a dot product of the position against the weights, plus
+the pair term. A row is the position's half of the dot product (for every
+weight the position touches, the integer that weight is multiplied by) and the
+pair term's score. The weights are a flat vector: the 384 midgame table
+entries, the 384 endgame ones in the same order, the six material values, then
+each leaf term's midgame weights followed by its endgame weights. A slot's
+table entry is a square as black sees it, because black reads the tables as
+they are written.
 
 What each leaf term counts is in its own file under `arche-core/src/eval/`.
 Every count is carried as white's less black's, in the side to move's frame.
@@ -552,7 +554,8 @@ leave more on the board than the opening had. Each has a test in
 Nothing outside the engine is told how to evaluate a position, which is why the
 argument exists: a second implementation of the evaluation diverges quietly and
 still produces plausible weights. So `reconstruct` folds a row back against the
-live tables and has to give what `eval` gives, exactly.
+live tables and has to give what the evaluation gives without the net,
+exactly.
 `a_positions_terms_reconstruct_its_evaluation` asks that over the shared test
 positions, the bench's suite and the strategic suite, and the run asserts it on
 every row it prints and panics rather than dropping one.
@@ -593,7 +596,9 @@ The rows above are the input to `scripts/tune.py`, which scores a weight vector
 against the games the positions came from and fits a new one. Its docstring,
 and those of `scripts/build_corpus.py` and `scripts/groups.py`, carry the
 reasoning behind the rules below. A fit moves the linear weights around the
-pair term, which each row carries as a constant; nothing here refits the
+pair term, which each row carries as a constant, and without the net, so a loss
+here is not that of the evaluation the engine plays with. The net was fitted on
+top of the weights as they stand, so new ones want a new net. Nothing here refits the
 factors, and the program that fitted `factors16.rs` is not in the repository.
 
 ```

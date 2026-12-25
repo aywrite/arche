@@ -380,14 +380,14 @@ const WAC_021: &str = "5rk1/1b3p1p/pp3p2/3n1N2/1P6/P1qB1PP1/3Q3P/4R1K1 w - - 0 1
 fn the_move_a_swap_answers_with_opens_the_last_line_said() {
     // a node budget, so the cut falls on the same node on every machine.
     // It has to land after an iteration reports its floor and before that
-    // iteration ends: depth seven answers d3e2 and finishes at 43,270
-    // nodes, and depth eight reports d3e2 as a floor from 54,696 nodes on
-    // and finishes at 67,805. The floor names the move depth seven
+    // iteration ends: depth eight answers d3b1 and finishes at 76,724
+    // nodes, and depth nine reports d3b1 as a floor at 144,383 nodes and
+    // finishes at 169,929. The floor names the move depth eight
     // answered, so the swap is to the same move. The budget moves with the
     // tree, in the commit that moved it
     let mut s = Session::start(&[]);
     s.say(&format!("position fen {}", SHARP_MIDDLEGAME));
-    s.say("go nodes 60000");
+    s.say("go nodes 155000");
     let answer = s.wait_for(|l| l.starts_with("bestmove"));
     let best = move_of(&answer);
     let info = s
@@ -425,14 +425,14 @@ fn line_opens_with(info: &str) -> &str {
     ignore = "pins a search made with the shipped factor table, which the test rank replaces"
 )]
 fn an_iteration_no_root_move_reached_answers_with_the_depth_before_it() {
-    // depth five of the sharp middlegame fails low three times as the window
-    // widens, and the first two ceilings name moves other than depth four's.
-    // The budget lands inside the third search, which has reached nothing
-    // above alpha by then, so depth four's move still answers and the last
-    // ceiling said names another
+    // depth five of WAC.021 fails low three times as the window widens, and
+    // the last two ceilings name moves other than depth four's. The budget
+    // lands inside the fourth search, which has reached nothing above alpha
+    // by then, so depth four's move still answers and the last ceiling said
+    // names another
     let mut s = Session::start(&[]);
-    s.say(&format!("position fen {}", SHARP_MIDDLEGAME));
-    s.say("go nodes 12000");
+    s.say(&format!("position fen {}", WAC_021));
+    s.say("go nodes 6000");
     let answer = s.wait_for(|l| l.starts_with("bestmove"));
     let best = move_of(&answer);
 
@@ -484,9 +484,9 @@ fn an_iteration_no_root_move_reached_answers_with_the_depth_before_it() {
         score_of(completed),
         "the last line moved the score the answering depth said"
     );
-    assert_eq!(nodes_of(total), 12000, "the last line is not the budget");
+    assert_eq!(nodes_of(total), 6000, "the last line is not the budget");
     assert!(
-        nodes_of(ceiling) < 12000,
+        nodes_of(ceiling) < 6000,
         "the ceiling already covered the whole search: {}",
         ceiling
     );
@@ -499,7 +499,7 @@ fn an_iteration_no_root_move_reached_answers_with_the_depth_before_it() {
     ignore = "pins a search made with the shipped factor table, which the test rank replaces"
 )]
 fn a_root_move_that_reaches_beta_is_reported_as_a_floor_and_then_answered_with() {
-    // WAC.021 is worth 120 at depth six and 143 at depth seven, so d2c3
+    // WAC.021 is worth 149 at depth six and 186 at depth seven, so d2c3
     // reaches beta at depth seven, is reported as a floor and is searched
     // again with beta raised. Both lines name the same move, because the
     // wider search tries it first. A fixed depth, so nothing is aborted and
@@ -549,7 +549,7 @@ fn a_floor_answers_until_the_wider_search_replaces_it() {
     // search has just shown worse
     let mut s = Session::start(&[]);
     s.say(&format!("position fen {}", WAC_021));
-    s.say("go nodes 120000");
+    s.say("go nodes 80000");
     let answer = s.wait_for(|l| l.starts_with("bestmove"));
     let best = move_of(&answer);
 
@@ -580,6 +580,20 @@ fn a_floor_answers_until_the_wider_search_replaces_it() {
          says nothing about which of the two was held"
     );
     s.quit();
+}
+
+/// A windows program's main thread has a megabyte of stack, which the board
+/// has outgrown, so the engine runs on a thread of its own. This gives the
+/// main thread that megabyte here.
+#[cfg(unix)]
+#[test]
+fn the_engine_searches_with_a_megabyte_of_main_stack() {
+    let out = Command::new("sh")
+        .args(["-c", "ulimit -s 1024 && exec \"$0\" bench 1"])
+        .arg(env!("CARGO_BIN_EXE_arche"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
 }
 
 #[test]

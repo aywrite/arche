@@ -10,6 +10,11 @@
 //! as a constant. This module writes the coefficients down and
 //! `scripts/tune.py` fits them.
 //!
+//! The net (`eval::net`) is a correction to all of that and was fitted after
+//! it, so every score here is the one it is added to (`eval::without_net`).
+//! Whether a position is quiet is the exception: the capture search that
+//! answers it scores as the engine plays, net and all.
+//!
 //! The other place the evaluation is not linear is two endings. Material that
 //! cannot mate is a hard zero, and the bishop and knight mate is adjusted after
 //! the sum. `run` turns those positions away and counts them in the header, and
@@ -365,12 +370,14 @@ pub fn run(positions: &[Position], suite: Option<&str>) -> Report {
             report.drawn += 1;
             continue;
         }
-        if eval::eval(&board) != eval::linear(&board) {
+        // the net is no sum over the weights either, so a row states the score
+        // it is added to
+        let eval = eval::without_net(&board);
+        if eval != eval::linear(&board) {
             report.adjusted += 1;
             continue;
         }
         let terms = Terms::of(&board);
-        let eval = eval::eval(&board);
         let rebuilt = reconstruct(&terms);
         assert_eq!(
             rebuilt, eval,
@@ -549,7 +556,7 @@ mod tests {
             name
         );
         assert_eq!(terms, Terms::of(&black));
-        assert_eq!(eval::eval(&white), eval::eval(&black));
+        assert_eq!(eval::without_net(&white), eval::without_net(&black));
     }
 
     fn every_shape() -> Vec<String> {
@@ -741,7 +748,7 @@ mod tests {
             floored + 1,
             "the two readings agree here"
         );
-        assert_eq!(reconstruct(&terms), eval::eval(&board), "{}", fen);
+        assert_eq!(reconstruct(&terms), eval::without_net(&board), "{}", fen);
     }
 
     #[test]
@@ -768,7 +775,7 @@ mod tests {
             "folding the material in agrees here, so this test says nothing"
         );
         assert_eq!(
-            i32::from(eval::eval(&board)),
+            i32::from(eval::without_net(&board)),
             material + numerator / TOTAL_PHASE + terms.machine
         );
     }
@@ -787,7 +794,7 @@ mod tests {
         );
         let terms = Terms::of(&board);
         assert_eq!(terms.phase, TOTAL_PHASE);
-        assert_eq!(reconstruct(&terms), eval::eval(&board), "{}", fen);
+        assert_eq!(reconstruct(&terms), eval::without_net(&board), "{}", fen);
     }
 
     /// Named squares rather than a walk, since a walk would only restate
@@ -898,8 +905,8 @@ mod tests {
     fn an_evaluation_stays_under_the_mate_threshold() {
         let fen = "qqqqkqqq/qqqqqqqq/8/8/8/8/8/4K3 w - - 0 1";
         let board = Board::from_fen(fen).unwrap();
+        assert_eq!(reconstruct(&Terms::of(&board)), eval::without_net(&board));
         let eval = eval::eval(&board);
-        assert_eq!(reconstruct(&Terms::of(&board)), eval);
         assert!(
             eval.abs() < CHECKMATE_THRESHOLD,
             "{} evaluates to {}",
@@ -971,7 +978,7 @@ mod tests {
     #[test]
     fn the_identity_is_what_a_drawn_position_would_break() {
         let board = Board::from_fen("8/8/8/8/8/4k3/8/4K1N1 w - - 0 1").unwrap();
-        assert_eq!(eval::eval(&board), 0);
+        assert_eq!(eval::without_net(&board), 0);
         assert_ne!(reconstruct(&Terms::of(&board)), 0);
     }
 
@@ -1084,7 +1091,7 @@ mod tests {
             adjusted: 0,
             rows: vec![Row {
                 id: spaced.id.clone(),
-                eval: eval::eval(&board),
+                eval: eval::without_net(&board),
                 terms: Terms::of(&board),
                 fen: fen.to_string(),
             }],
@@ -1114,7 +1121,7 @@ mod tests {
         }
         let count: usize = head[count_at].parse().expect("a count");
         assert_eq!(count, report.rows[0].terms.coefficients.len());
-        assert_eq!(head[count_at - 2], eval::eval(&board).to_string());
+        assert_eq!(head[count_at - 2], eval::without_net(&board).to_string());
         // no piece worth a phase weight, so the endgame end
         assert_eq!(head[count_at - 1], "0");
         assert_eq!(head[..count_at - 2].join(" "), spaced.id);

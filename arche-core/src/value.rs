@@ -23,7 +23,8 @@ use crate::misc::Score;
 
 const CHECKMATE_SCORE: Score = 30_000;
 // Any score beyond this is a forced mate. Evaluations are bounded by the
-// material on the board, which cannot come near it.
+// material on the board and the 2,000 the net may add, which cannot come
+// near it.
 pub(crate) const CHECKMATE_THRESHOLD: Score = CHECKMATE_SCORE - 1000;
 
 /// Whether a score is a forced mate, for either side.

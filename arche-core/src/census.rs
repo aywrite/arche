@@ -721,7 +721,7 @@ mod tests {
     /// move at a node too shallow to reduce at.
     #[test]
     fn a_cut_says_whether_its_move_was_reduced() {
-        let report = run(&suite(), 5, 1, DEFAULT_CAP);
+        let report = run(&suite(), 6, 1, DEFAULT_CAP);
         let late: Vec<(u8, bool)> = report
             .rows
             .iter()
