@@ -200,6 +200,26 @@ impl Net {
     #[inline(always)]
     pub(crate) fn score(&self, side: Color, pieces: u32) -> i32 {
         let row = row_for(pieces);
+        let total = i64::from(self.total(side, row));
+        let answer = total * SCALE / (INPUT_ONE * INPUT_ONE * OUTPUT_ONE);
+        answer.clamp(-MOST, MOST) as i32
+    }
+
+    /// The leaf's sum. The build plays on processors without AVX2, so the
+    /// wider registers are asked for as it runs.
+    #[inline(always)]
+    fn total(&self, side: Color, row: usize) -> i32 {
+        #[cfg(target_arch = "x86_64")]
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: the processor has been asked for the one feature the
+            // function needs
+            return unsafe { self.total_avx2(side, row) };
+        }
+        self.total_plain(side, row)
+    }
+
+    #[inline(always)]
+    fn total_plain(&self, side: Color, row: usize) -> i32 {
         let ours = &self.0[side as usize];
         let theirs = &self.0[1 - side as usize];
         let mut total = OUTPUT_BIASES[row];
@@ -211,8 +231,43 @@ impl Net {
                 total = total.wrapping_add(i32::from(v.wrapping_mul(weight)) * i32::from(v));
             }
         }
-        let answer = i64::from(total) * SCALE / (INPUT_ONE * INPUT_ONE * OUTPUT_ONE);
-        answer.clamp(-MOST, MOST) as i32
+        total
+    }
+
+    /// `total_plain` sixteen lanes at a time.
+    ///
+    /// # Safety
+    ///
+    /// The processor has to have AVX2.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    unsafe fn total_avx2(&self, side: Color, row: usize) -> i32 {
+        use std::arch::x86_64::*;
+        const { assert!(WIDTH % 16 == 0, "a lane would be left out") };
+        let ours = &self.0[side as usize];
+        let theirs = &self.0[1 - side as usize];
+        // SAFETY: the caller answers for the feature. Each load reads the 32
+        // bytes of a chunk of sixteen i16 and asks for no alignment
+        unsafe {
+            let (zero, one) = (_mm256_setzero_si256(), _mm256_set1_epi16(INPUT_ONE as i16));
+            let mut total = zero;
+            for (lanes, weights) in [ours, theirs].into_iter().zip(&OUTPUTS[row]) {
+                for (lanes, weights) in lanes.chunks_exact(16).zip(weights.chunks_exact(16)) {
+                    let lane = _mm256_loadu_si256(lanes.as_ptr().cast());
+                    let weight = _mm256_loadu_si256(weights.as_ptr().cast());
+                    let v = _mm256_min_epi16(_mm256_max_epi16(lane, zero), one);
+                    let pairs = _mm256_madd_epi16(_mm256_mullo_epi16(v, weight), v);
+                    total = _mm256_add_epi32(total, pairs);
+                }
+            }
+            let four = _mm_add_epi32(
+                _mm256_castsi256_si128(total),
+                _mm256_extracti128_si256::<1>(total),
+            );
+            let two = _mm_add_epi32(four, _mm_shuffle_epi32::<0b01_00_11_10>(four));
+            let sum = _mm_add_epi32(two, _mm_shuffle_epi32::<0b10_11_00_01>(two));
+            OUTPUT_BIASES[row].wrapping_add(_mm_cvtsi128_si32(sum))
+        }
     }
 }
 
@@ -259,6 +314,9 @@ mod answers {
             for side in [Color::Black, Color::White] {
                 let answer = net.score(side, board.occupied().count_ones());
                 assert_eq!(i64::from(answer), stated(&board, side), "{}", fen);
+                // the machine that runs this takes one of the two forms above
+                let row = row_for(board.occupied().count_ones());
+                assert_eq!(net.total(side, row), net.total_plain(side, row), "{}", fen);
                 seen.insert(answer);
             }
         }
