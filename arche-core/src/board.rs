@@ -199,7 +199,7 @@ const _: () = assert!(STACK_PLIES > crate::engine::MAX_PLY as usize + 1);
 const POSITION_LANES: usize = std::mem::size_of::<Position>() / 16;
 // the size is stated in the docs, and a board is a stack of these, so one that
 // grows is a thing to notice
-const _: () = assert!(std::mem::size_of::<Position>() == 512);
+const _: () = assert!(std::mem::size_of::<Position>() == 448);
 const _: () = assert!(u8::MAX as usize == HISTORY_PLIES - 1);
 
 const A1: u8 = 0;
@@ -453,25 +453,16 @@ impl AttackMasks {
     }
 }
 
-/// The squares a knight on `from` attacks, whatever stands on them. Read by
-/// the evaluation; the slider entries stay the generator's own.
-#[inline]
-pub(crate) fn knight_attacks(from: u8) -> u64 {
-    ATTACK_MASKS.knights[from as usize]
-}
-
 /// The squares a king on `from` attacks, whatever stands on them. The king's
 /// own square is not in it.
 #[inline]
-pub(crate) fn king_attacks(from: u8) -> u64 {
+fn king_attacks(from: u8) -> u64 {
     ATTACK_MASKS.kings[from as usize]
 }
 
-/// Every square a side's pawns attack, as one span: a shift rather than a
-/// mask a pawn at a time, because the evaluation asks for the whole span at
-/// every leaf. The file masks stop the shift carrying a bit around into the
-/// next rank.
-pub(crate) const fn pawn_attacks(pawns: u64, color: Color) -> u64 {
+/// Every square a side's pawns attack, as one span. The file masks stop the
+/// shift carrying a bit around into the next rank.
+const fn pawn_attacks(pawns: u64, color: Color) -> u64 {
     match color {
         Color::White => ((pawns & !FILE_A) << 7) | ((pawns & !FILE_H) << 9),
         Color::Black => ((pawns & !FILE_H) >> 7) | ((pawns & !FILE_A) >> 9),
@@ -504,7 +495,7 @@ impl fmt::Display for Unplayable {
     }
 }
 
-/// One position, 512 bytes aligned to a cache line: what `Board` holds a
+/// One position, 448 bytes aligned to a cache line: what `Board` holds a
 /// slot of for each ply, and what the evaluation and the ordering read.
 ///
 /// `squares`, `king_squares`, `key`, `pawn_key`, `eval` and `checkers`
@@ -560,7 +551,7 @@ pub struct Position {
     pub(crate) pawn_key: u64,
 }
 
-/// The position stack with the keys before it, about 130 kilobytes. The
+/// The position stack with the keys before it, about 117 kilobytes. The
 /// current position is the slot at the ply, which the board derefs to; a make
 /// copies it into the next slot and plays the move there, and the unmake
 /// steps the ply back. The search makes and unmakes moves on the one board,
@@ -1689,7 +1680,7 @@ impl Board {
 
     /// A copy of the board that holds the current position and the keys
     /// before it, and none of the positions below it. A whole clone copies
-    /// the stack, 128 KB, where this copies 512 bytes and the keys, and
+    /// the stack, 115 KB, where this copies 448 bytes and the keys, and
     /// allocates rather than moving a board through the stack.
     pub(crate) fn detached(&self) -> Detached {
         let mut board = Box::<Board>::new_uninit();

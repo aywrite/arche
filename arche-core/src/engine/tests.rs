@@ -748,15 +748,15 @@ mod search {
 
     /// What holds `REVERSE_FUTILITY_MARGIN` above the boundary its comment
     /// gives: with the shortcut the only thing added to the reference, a
-    /// margin of seventy one or less cuts off the line this mate is found in
-    /// at depth five. Cold, so no table decides it. It was the depth four
-    /// mate, lost at seventy six or less, until the tempo moved that
-    /// boundary to a hundred and one.
+    /// margin of eighty three cuts off the line this mate is found in at
+    /// depth three. Cold, so no table decides it. The boundary is the
+    /// evaluation's: under this one the same mate is lost at 55 or less at
+    /// depth four and 36 or less at depth five, which would guard less.
     #[test]
-    fn the_reverse_futility_margin_keeps_the_depth_five_mate() {
+    fn the_reverse_futility_margin_keeps_the_depth_three_mate() {
         let game =
             Board::from_fen("2rr3k/pp3pp1/1nnqbN1p/3pN3/2pP4/2P3Q1/PPB4P/R4RK1 w - - 0 0").unwrap();
-        let result = completed(shortcut(game).search(5));
+        let result = completed(shortcut(game).search(3));
         assert_eq!(result.checkmate_in(), Some(2));
         assert_eq!(format!("{}", result.best_move), "g3g6");
     }
@@ -943,47 +943,6 @@ mod search {
         assert_eq!(nodes_with_alpha_past(fen, on, rook + DELTA_MARGIN + 1), 1);
     }
 
-    /// The queen's margin against the evaluation without the net: over the
-    /// suites no queen capture the delta test applies to gains more than it
-    /// allows. At `DELTA_MARGIN` a quarter of them do. The largest gains 338 over the
-    /// queen's material against the 340 allowed, so a small change to any
-    /// term can fail this, and the margin is then measured again. A margin
-    /// wider than it need be passes. With the net some captures do gain more,
-    /// and the margin has not been measured against that.
-    #[test]
-    #[cfg_attr(
-        feature = "machine-test",
-        ignore = "reads the shipped factor table, which the test rank replaces"
-    )]
-    fn no_queen_capture_on_the_suites_gains_more_than_its_margin() {
-        use crate::engine::{DELTA_MARGIN, QUEEN_DELTA_MARGIN};
-        let queen = crate::eval::material(Piece::Queen) as Score;
-        let (mut captures, mut past_the_flat_margin) = (0, 0);
-        for fen in crate::eval::suite_fens() {
-            let mut board = Board::from_fen(&fen).unwrap();
-            // a side in check has no standing evaluation
-            if board.in_check() {
-                continue;
-            }
-            let standing = crate::eval::without_net(&board);
-            for m in board.generate_moves().iter() {
-                if m.capture != Some(Piece::Queen) || m.promote.is_some() || !board.make_move(m) {
-                    continue;
-                }
-                let gain = -crate::eval::without_net(&board) - standing;
-                board.undo_move();
-                captures += 1;
-                past_the_flat_margin += usize::from(gain > queen + DELTA_MARGIN);
-                assert!(
-                    gain <= queen + QUEEN_DELTA_MARGIN,
-                    "{m} gains {gain} on {fen}"
-                );
-            }
-        }
-        assert!(captures > 100, "only {captures} queen captures");
-        assert!(past_the_flat_margin > 0, "the wider margin has no work");
-    }
-
     #[test]
     fn an_evasion_is_searched_whatever_the_margin_says() {
         // taking the checking queen is the one evasion, at an alpha no
@@ -1049,7 +1008,7 @@ mod search {
         let (searched, _) = quiet_nodes(reference(Board::from_fen(fen).unwrap()));
         assert!(searched > 1, "the reference did not search the capture");
 
-        let mut e = skipping(Board::from_fen(fen).unwrap());
+        let e = skipping(Board::from_fen(fen).unwrap());
         let standing = e.eval();
         let (skipped, value) = quiet_nodes(e);
         assert_eq!(skipped, 1);
@@ -1221,9 +1180,7 @@ mod search {
         // differently. A tie says nothing about the schedule, so the sharp
         // middlegame stands in for it. The rook and pawns ending tied the
         // same way at depth six once the passed pawn squares were scored, and
-        // the quiet middlegame stands in for that. Every position here
-        // answers with the same move both ways with the fitted table and the
-        // test rank
+        // the quiet middlegame stands in for that
         for fen in [
             fens::KIWIPETE,
             "r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 1",
@@ -1969,10 +1926,6 @@ mod search {
     /// Stopped after a move has been searched, the depth answers with the
     /// best it holds rather than with the move it happened to try first.
     #[test]
-    #[cfg_attr(
-        feature = "machine-test",
-        ignore = "pins a move chosen with the shipped factor table, which the test rank replaces"
-    )]
     fn a_first_depth_stopped_later_answers_with_the_best_move_it_holds() {
         let fen = "6QK/q7/q2Q4/krQ4Q/1q3r2/n4qq1/4qn1Q/QQ4q1 w - - 0 40";
         for (why, options) in spent_before_it_began() {
@@ -3725,10 +3678,9 @@ mod sampling {
         assert!(collected(&mut e).taken.is_empty());
     }
 
-    /// The evaluation the shortcut frame hands back to the move loop comes
-    /// off the memoised door, and the late move decision's own read is
-    /// `eval::eval`; a node would decide on a different number if the two
-    /// ever parted.
+    /// The evaluation the shortcut frame hands back to the move loop is the
+    /// one the late move decision reads for itself; a node would decide on a
+    /// different number if the two ever parted.
     #[test]
     fn the_evaluation_handed_to_the_loop_is_the_direct_one() {
         let mut e =

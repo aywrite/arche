@@ -27,12 +27,6 @@ bench = false #https://bheisler.github.io/criterion.rs/book/faq.html#cargo-bench
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 
-# Runs the evaluation's pair term at rank 8 on a seeded table in place of the
-# fitted rank 16 one, so the tests check the term on a table no fit chose. For
-# tests only, and not for a build that plays.
-[features]
-machine-test = []
-
 [dependencies]
 smallvec = "1.15.1"
 

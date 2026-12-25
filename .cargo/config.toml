@@ -2,7 +2,7 @@
 #
 # The unqualified `x86-64` target predates popcnt, so `u64::count_ones` and
 # `u64::trailing_zeros` compile to bit twiddling sequences rather than one
-# instruction each. The evaluation counts mobility with the first and the
+# instruction each. The evaluation counts the pieces with the first and the
 # generator pops bits with the second, so the engine pays on every leaf and
 # every move. Measured over the bench at 6f6dce8, when it was 9,939,754
 # nodes: 17,172,465,531 instructions at the plain target against

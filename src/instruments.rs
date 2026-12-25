@@ -12,8 +12,8 @@ use crate::command::{Command, Keyword};
 use crate::params::{NO_VALUE, Param, Params};
 use crate::uci;
 use arche_core::{
-    Ablation, Board, SearchConfig, bench, census, effort, forced, recorder, reduction, residual,
-    tune,
+    Ablation, Board, SearchConfig, bench, census, effort, forced, quiet, recorder, reduction,
+    residual,
 };
 use std::fmt;
 
@@ -57,8 +57,8 @@ pub const INSTRUMENTS: [Instrument; 7] = [
         read: |params| report(forced_settings(params)?, ForcedSettings::run),
     },
     Instrument {
-        command: &TERMS,
-        read: |params| report(term_settings(params)?, TermSettings::run),
+        command: &QUIET,
+        read: |params| report(quiet_settings(params)?, QuietSettings::run),
     },
 ];
 
@@ -240,10 +240,9 @@ pub const FORCED: Command = Command {
     ],
 };
 
-pub const TERMS: Command = Command {
-    name: "terms",
-    // the walk reads the board and the quiet test runs a capture search,
-    // neither of which takes a depth
+pub const QUIET: Command = Command {
+    name: "quiet",
+    // the test runs a capture search, which takes no depth
     depth: false,
     keywords: &[Keyword {
         word: "epd",
@@ -251,8 +250,8 @@ pub const TERMS: Command = Command {
     }],
     flags: &[],
     summary: &[
-        "print what each quiet position of the bench's suite, or",
-        "the one named, makes its evaluation out of",
+        "print each quiet position of the bench's suite, or of the",
+        "one named, and its static evaluation",
     ],
 };
 
@@ -553,23 +552,23 @@ impl ForcedSettings {
     }
 }
 
-/// What a terms argument asked for. No depth, rate or cap: a run states
+/// What a quiet argument asked for. No depth, rate or cap: a run states
 /// every quiet position of the suite, because the corpus is what is being
 /// built.
-pub struct TermSettings {
+pub struct QuietSettings {
     pub epd: Option<String>,
     pub positions: Vec<bench::Position>,
 }
 
-pub fn term_settings(params: &Params) -> Result<TermSettings, String> {
-    TERMS.claim(params)?;
+pub fn quiet_settings(params: &Params) -> Result<QuietSettings, String> {
+    QUIET.claim(params)?;
     let (epd, positions) = suite(params)?;
-    Ok(TermSettings { epd, positions })
+    Ok(QuietSettings { epd, positions })
 }
 
-impl TermSettings {
-    pub fn run(&self) -> tune::Report {
-        tune::run(&self.positions, self.epd.as_deref())
+impl QuietSettings {
+    pub fn run(&self) -> quiet::Report {
+        quiet::run(&self.positions, self.epd.as_deref())
     }
 }
 
@@ -862,8 +861,8 @@ mod tests {
                 let s = forced_settings(&Params::of(line)).expect(line);
                 (Some(s.depth), s.epd, s.positions)
             }),
-            (&TERMS, |line| {
-                let s = term_settings(&Params::of(line)).expect(line);
+            (&QUIET, |line| {
+                let s = quiet_settings(&Params::of(line)).expect(line);
                 (None, s.epd, s.positions)
             }),
         ];
@@ -999,10 +998,10 @@ mod tests {
     /// This argument has no depth, so a number where one would stand is a
     /// word it does not know.
     #[test]
-    fn an_unreadable_terms_setting_is_named_rather_than_run() {
-        for (line, what) in [("terms 4", "word: 4"), ("terms every 50", "word: every")] {
+    fn an_unreadable_quiet_setting_is_named_rather_than_run() {
+        for (line, what) in [("quiet 4", "word: 4"), ("quiet every 50", "word: every")] {
             assert_eq!(
-                term_settings(&Params::of(line)).err(),
+                quiet_settings(&Params::of(line)).err(),
                 Some(what.to_string()),
                 "{line}"
             );

@@ -12,7 +12,7 @@ flamegraph.svg*
 /AGENTS.local.md
 /CLAUDE.local.md
 
-# the harvested games and the corpus built from them: hundreds of megabytes,
-# which the documented harvest writes into the working tree
+# downloaded match games and a corpus built from them: hundreds of megabytes,
+# which older versions' scripts wrote into the working tree
 /runs/
 /corpus.epd

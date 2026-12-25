@@ -60,7 +60,7 @@ fn measure(instrument: &Instrument, params: &Params) -> ExitCode {
     }
 }
 
-/// The stack the engine runs on. A board is 130 kilobytes and is moved by
+/// The stack the engine runs on. A board is 117 kilobytes and is moved by
 /// value in a few places on the way to its box, which takes more than the
 /// megabyte a windows program's main thread is given.
 const STACK_BYTES: usize = 8 * 1024 * 1024;

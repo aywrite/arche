@@ -367,27 +367,25 @@ fn the_clear_hash_button_empties_the_table() {
 /// to change its mind.
 const SHARP_MIDDLEGAME: &str = "r1b2rk1/ppp1qppp/4pn2/6N1/Qn1P4/2NBP3/PP3PPP/R3K2R w KQ - 9 12";
 
-/// WAC.021 of the tactical suite. Its depth five fails low, its depth seven
-/// fails high, and its depth nine changes the root move and reports the new
-/// move as a floor first.
+/// WAC.021 of the tactical suite. Its depth six fails high, and its depth
+/// nine changes the root move and reports the new move as a floor first.
 const WAC_021: &str = "5rk1/1b3p1p/pp3p2/3n1N2/1P6/P1qB1PP1/3Q3P/4R1K1 w - - 0 1";
 
+/// WAC.037 of the tactical suite. Its depth five fails low.
+const WAC_037: &str = "2r5/2rk2pp/1pn1pb2/pN1p4/P2P4/1N2B3/nPR1KPPP/3R4 b - - 0 1";
+
 #[test]
-#[cfg_attr(
-    feature = "machine-test",
-    ignore = "pins a search made with the shipped factor table, which the test rank replaces"
-)]
 fn the_move_a_swap_answers_with_opens_the_last_line_said() {
     // a node budget, so the cut falls on the same node on every machine.
     // It has to land after an iteration reports its floor and before that
-    // iteration ends: depth eight answers d3b1 and finishes at 76,724
-    // nodes, and depth nine reports d3b1 as a floor at 144,383 nodes and
-    // finishes at 169,929. The floor names the move depth eight
+    // iteration ends: depth six answers d3e2 and finishes at 27,617
+    // nodes, and depth seven reports d3e2 as a floor at 33,382 nodes and
+    // finishes at 43,673. The floor names the move depth six
     // answered, so the swap is to the same move. The budget moves with the
     // tree, in the commit that moved it
     let mut s = Session::start(&[]);
     s.say(&format!("position fen {}", SHARP_MIDDLEGAME));
-    s.say("go nodes 155000");
+    s.say("go nodes 38000");
     let answer = s.wait_for(|l| l.starts_with("bestmove"));
     let best = move_of(&answer);
     let info = s
@@ -420,19 +418,14 @@ fn line_opens_with(info: &str) -> &str {
 }
 
 #[test]
-#[cfg_attr(
-    feature = "machine-test",
-    ignore = "pins a search made with the shipped factor table, which the test rank replaces"
-)]
 fn an_iteration_no_root_move_reached_answers_with_the_depth_before_it() {
-    // depth five of WAC.021 fails low three times as the window widens, and
-    // the last two ceilings name moves other than depth four's. The budget
-    // lands inside the fourth search, which has reached nothing above alpha
-    // by then, so depth four's move still answers and the last ceiling said
-    // names another
+    // depth five of WAC.037 fails low, and the ceiling names c6d4 where
+    // depth four answered a2b4. The budget lands inside the search that
+    // follows, which has reached nothing above alpha by then, so depth
+    // four's move still answers
     let mut s = Session::start(&[]);
-    s.say(&format!("position fen {}", WAC_021));
-    s.say("go nodes 6000");
+    s.say(&format!("position fen {}", WAC_037));
+    s.say("go nodes 7000");
     let answer = s.wait_for(|l| l.starts_with("bestmove"));
     let best = move_of(&answer);
 
@@ -484,9 +477,9 @@ fn an_iteration_no_root_move_reached_answers_with_the_depth_before_it() {
         score_of(completed),
         "the last line moved the score the answering depth said"
     );
-    assert_eq!(nodes_of(total), 6000, "the last line is not the budget");
+    assert_eq!(nodes_of(total), 7000, "the last line is not the budget");
     assert!(
-        nodes_of(ceiling) < 6000,
+        nodes_of(ceiling) < 7000,
         "the ceiling already covered the whole search: {}",
         ceiling
     );
@@ -494,28 +487,22 @@ fn an_iteration_no_root_move_reached_answers_with_the_depth_before_it() {
 }
 
 #[test]
-#[cfg_attr(
-    feature = "machine-test",
-    ignore = "pins a search made with the shipped factor table, which the test rank replaces"
-)]
 fn a_root_move_that_reaches_beta_is_reported_as_a_floor_and_then_answered_with() {
-    // WAC.021 is worth 149 at depth six and 186 at depth seven, so d2c3
-    // reaches beta at depth seven, is reported as a floor and is searched
+    // WAC.021 is worth 142 at depth five and 202 at depth six, so d2c3
+    // reaches beta at depth six, is reported as a floor and is searched
     // again with beta raised. Both lines name the same move, because the
     // wider search tries it first. A fixed depth, so nothing is aborted and
-    // the only bound a line can carry is the root's own. The Italian opening
-    // was this fixture until the tempo, under which no depth to ten fails
-    // high
+    // the only bound a line can carry is the root's own
     let mut s = Session::start(&[]);
     s.say(&format!("position fen {}", WAC_021));
-    s.say("go depth 7");
+    s.say("go depth 6");
     let answer = s.wait_for(|l| l.starts_with("bestmove"));
     let best = move_of(&answer);
 
     let deepest: Vec<&String> = s
         .said
         .iter()
-        .filter(|l| l.starts_with("info depth 7 "))
+        .filter(|l| l.starts_with("info depth 6 "))
         .collect();
     let floor = deepest
         .iter()
@@ -536,10 +523,6 @@ fn a_root_move_that_reaches_beta_is_reported_as_a_floor_and_then_answered_with()
 }
 
 #[test]
-#[cfg_attr(
-    feature = "machine-test",
-    ignore = "pins a search made with the shipped factor table, which the test rank replaces"
-)]
 fn a_floor_answers_until_the_wider_search_replaces_it() {
     // what the engine plays when the wider search never finishes. WAC.021 is
     // answered with d2c3 at depth eight. At depth nine d2h6 reaches beta and
@@ -549,7 +532,7 @@ fn a_floor_answers_until_the_wider_search_replaces_it() {
     // search has just shown worse
     let mut s = Session::start(&[]);
     s.say(&format!("position fen {}", WAC_021));
-    s.say("go nodes 80000");
+    s.say("go nodes 60000");
     let answer = s.wait_for(|l| l.starts_with("bestmove"));
     let best = move_of(&answer);
 
@@ -665,10 +648,10 @@ fn a_setting_that_cannot_be_read_is_refused_on_stderr() {
             &["forced", "every", "abc"],
             "unrecognised forced every: abc",
         ),
-        // terms has no rate; its suite is the setting that can fail to read
+        // quiet has no rate; its suite is the setting that can fail to read
         (
-            &["terms", "epd", "no/such/file.epd"],
-            "unrecognised terms epd: no/such/file.epd",
+            &["quiet", "epd", "no/such/file.epd"],
+            "unrecognised quiet epd: no/such/file.epd",
         ),
     ] {
         let out = run_to_end(arguments);

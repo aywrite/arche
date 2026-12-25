@@ -16,13 +16,10 @@ null move pass, late move reductions and pruning off a margin under beta, quiet 
 and a late move count at the shallowest three depths, internal iterative reduction, and the check
 and singular extensions. Captures are ordered by what a static exchange evaluation says the swap
 wins, with MVV-LVA breaking the ties between the ones it prices alike, and the quiet moves by the
-ones that have cut off before. Evaluation is material, piece square tables, piece mobility, the
-pawns standing in front of each king, pawn structure, the squares in front of each passed pawn, the
-squares around each king the enemy pieces attack, and a tempo for the side to move, tapered between
-a middlegame and an endgame score, plus a factorization machine term that prices every pair of
-pieces on the board and the correction of a small neural net. The tables, the leaf terms, the pair
-term and the net were fitted to the engine's own games; the material values, a bishop and knight
-mate term and one passed pawn weight are hand set.
+ones that have cut off before. Evaluation is material and piece square tables, tapered
+between a middlegame and an endgame score, plus the answer of a small neural net. The tables and
+the net were fitted to the engine's own games; the material values and a bishop and knight mate term
+are hand set.
 
 ### Background
 
@@ -42,7 +39,7 @@ The engine is something to experiment on rather than an example to copy.
   bench, playing a match against a previous version, placing the engine on the ccrl scale, and
   cutting a release
 - [docs/INSTRUMENTS.md](docs/INSTRUMENTS.md): the measurements the engine makes of its own
-  search and of its evaluation, and how to read what they print
+  search, and how to read what they print
 - [docs/ROADMAP.md](docs/ROADMAP.md): what is not implemented yet, and the limitations of what is
 - [docs/LICHESS.md](docs/LICHESS.md): running the engine as a bot account on lichess
 - [CHANGELOG.md](CHANGELOG.md): what changed in each release
@@ -56,7 +53,7 @@ The program starts in UCI mode immediately. `arche --help` lists the arguments t
 anything else. `bench` searches a fixed set of positions and prints what each search counted,
 for measuring a change to the search or the speed of a machine, and is a UCI command as well;
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) describes it. `residuals`, `cutoffs`, `reductions`,
-`effort`, `forced` and `terms` measure the search and the evaluation, and
+`effort` and `forced` measure the search, `quiet` picks positions to train the net on, and
 [docs/INSTRUMENTS.md](docs/INSTRUMENTS.md) describes them.
 
 Binaries for linux, macos and windows are attached to each

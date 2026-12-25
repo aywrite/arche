@@ -17,44 +17,13 @@ worth doing.
   depth five. What remains is reading that flag in reverse futility and the late move
   count, and reading the history table for which moves are reduced, rather than for how
   far (measured and rejected below)
-- the rest of evaluation: the rest of king safety, the rest of pawn structure, and special
-  cases such as the bishop pair and open files. Mobility has been fitted three times. The
-  first fit read 1,812 games and rounded six of the eight weights to zero; the second read
-  twenty four times as many games and left no weight at zero; the third moved it with
-  every other weight but material, on 59,049 games in September 2026. The king shelter
-  follows the storm three ranks and no further, and a storm pawn blocked by one of ours
-  counts the same as a free one. The king attack zone is priced per square, where an
-  attack by several pieces is usually taken as worth more than the sum of its parts, and
-  reads neither safe checks nor the ring's defenders. Its first fit (d3dcc53) trained on
-  32,516 of the archive's 50,677 games with every other term held, and it was refitted
-  with every other weight but material on 59,049 in September 2026; the first fit's sealed
-  group read -0.000143 against a standard error of 0.000059 and the selection group
-  -0.000395 against 0.000052, about 3.2 standard errors apart, which by the rule the fit
-  was registered with means the selection group overstated it. On the sealed games the
-  boards with thirteen or more pieces left read slightly worse. In the pawn structure the
-  seventh rank is the one to distrust: a passed pawn there prices below one on the sixth
-  at both ends of the taper at every ridge on the grid, likely from the quiet filter,
-  since a position with a passer one square from queening is rarely settled unless the
-  pawn is blockaded or falling. Thirteen of the strategic suite's fifteen themes rose when
-  that term was fitted; AKPC fell by 112 and 7th Rank by 217. A second term, computed at
-  the leaf, reads the squares in front of a passer on the fourth to seventh: both kings'
-  distance from its stop and queening squares, whether the stop is taken or attacked, and
-  whether the way to the eighth is clear. Fitted freely it put a blockaded passer on the
-  seventh above a free one in the ending, the same quiet filter at work, so it was fitted
-  with every weight held to the sign chess expects. That left a free passer on the seventh
-  below one on the sixth in the ending, so its free path there is set by hand to the least
-  that puts it level. Candidate, connected and backward
-  pawns, pawn islands, a rook behind the passer and the rule of the square (played, under
-  Measured and rejected) are still left out. The tuner is built ([INSTRUMENTS.md](INSTRUMENTS.md)), so a candidate term is one appended
-  column whose held-out loss can be read before there is engine code for it. Fitting on
-  our own games does buy strength: four fits each passed an sprt bounded [0, 10] at
-  10+0.1, the twelve tables at +54 ±13 over 2,000 games, the first mobility fit at +12 ±8
-  over 4,000, the mobility refit at +76 ±25 over 500 and the pawn structure weights at
-  +57 ±25 over 500, each against the baseline its own `Elo:` trailer names. The joint
-  refit of every weight but material passed the same test at +36 ±16 over 1,000 games as
-  5d34488 against ec3d213, on a search older than the one it landed on, so 8027c08 carries
-  no trailer. A held-out loss cannot choose between two fits of one term: it favoured the
-  first mobility fit while covering zero, and the games ranked the two
+- a larger or better trained net. The evaluation is material, the piece square tables and a
+  net with one hidden layer of 64 lanes a side, trained on the engine's own games. Mobility,
+  the king shelter, the king attack zone, pawn structure, the squares in front of a passed
+  pawn, a tempo and a term over every pair of pieces stood beside an earlier net and were
+  taken out when a net fitted without them played better. What is untried is a wider
+  layer, inputs that depend on where the king stands, and more games. A net's loss on
+  held out games has not said which of two nets plays better, so each one is played
 - draw knowledge in the evaluation. The material signatures that cannot mate
   read zero. A scale factor on the endgame half for opposite coloured bishops with
   pawns and for a pawnless minor piece advantage was played and did not resolve
@@ -74,78 +43,12 @@ worth doing.
 
 - the strategic suite's total cannot be read against zero. It discriminates between
   vectors of the same size and not between a term and its absence; the figures are in
-  [DEVELOPMENT.md](DEVELOPMENT.md). Three themes lose under any shelter term at all:
-  Recapturing takes 90.7% of its points already and can only regress, and Square Vacancy
-  and Advancement of a/b/c pawns lose under every arbitrary vector tried
-- the fitted term makes the engine keep the pawns in front of its own king at home, and
-  one graded theme says that is wrong. The first fit's midgame cover weights were +10 and
-  +21, and they did what they said: over the strategic suite the engine advanced a pawn on
-  its king's file or a neighbour 100 times where it advanced 123 before, and 167 times
-  with the weights negated. AKPC grades such a push as the best move in 79 of its 100
-  positions, and the engine played one in 22 of them against 31 before. The joint refit
-  puts the weights at +19 and +19, and none of these counts has been read again since.
-  That is the one place the suite and the term disagree about chess rather than about
-  noise, and the games that judged the term were played on its first fit and again, moved
-  with every other weight, in the joint refit's sprt, so what is unresolved is whether
-  declining those pushes is right in positions the games under-sample rather than whether
-  it costs elo overall
-- the king safety weights are fitted on a corpus that is mostly not the middlegame the
-  term is about. 66.4% of the 2026-09-12 corpus's appearances have six or fewer pieces
-  left on the board and 6.0% have thirteen or more of the fourteen, so the midgame half
-  of the taper, which is the half king safety is for, rests on the smallest of the three
-  phase buckets. It shows in the answer: two of the storm's three weights came out
-  positive, so an enemy pawn one rank in front of a king scores in favour of the side it
-  stands in front of. That count is also the thinnest supported in the corpus, carrying a
-  coefficient in 4.65% of the rows against 47.83% for the near cover, because a king
-  usually takes such a pawn and the position is then not quiet. The held-out loss puts the
-  fourteen at 5.6 standard errors better than zero. Whether the term measures king safety
-  is a separate question, and a corpus with middlegames in it is what would answer it
-- the sealed fifth of the 2026-09-12 corpus is spent. It was opened once, on 2026-09-12
-  after the games had accepted the king safety vector, and read -0.000537 against a
-  standard error of 0.000118 over its 5,772 games, which is 0.68 standard errors from the
-  selection group's -0.000649. The next fit wanting an honest held-out interval wants
-  games this corpus never saw. The access log is not in this repository
-- an evaluation term is allowed 5% of the search. Mobility and the king attack zone share
-  one walk, so the rule has two readings. Under callgrind over the full `arche bench` at
-  8f9dafe, with the walk out of line and a walk of each term alone beside it, the shared
-  walk is about 10.6% of the tree search. Taking mobility out and keeping the ring would
-  save 4.36%, and taking the ring out 3.39%, so each is under the 5% as a marginal, and
-  the remaining 2.9% is charged to neither. A walk of mobility alone is about 7.3%, over
-  it. The 13.5% once recorded here was mobility's own walk at `378c148` on `bench 5` and
-  does not compare. The 5% is a rule of thumb that nothing enforces, and games at this
-  scale do not check it: lazy mobility took 6.05% off the search to a fixed depth and
-  none of its three margins resolved a gain in 6,000 games (below). The pair term costs
-  4.4% of the bench's nodes a second, under the 5%, and 7.6% of the nodes a second in
-  the games that measured it at +95 ±19 (6ce33d3), over it
-- quiescence's delta margins (`DELTA_MARGIN` and `QUEEN_DELTA_MARGIN`) were measured
-  before the evaluation had the net. A capture moves the net's answer as well as the
-  material, and on the suites 33 of the 164 queen captures now gain more than the
-  queen's margin allows, so some are skipped that would have reached alpha. Quiet
-  futility was measured before it too, and turning it off no longer adds nodes at depths
-  three to five. These margins are to be measured again with the net in
-- on 1,812 games a held-out loss could not resolve a fit of the piece square tables one
-  way or the other, so an sprt decided the re-tune. Measured 2026-09-10 over those games,
-  100,726 quiet positions across 1,807 of them: the weights then shipped score 0.093561 on
-  the selection games and the fit psqt.rs held until the joint refit beats them by 0.000618
-  against a standard error of 0.000627, which is inside its own interval. The sealed third
-  of the games, opened once after the vector was frozen, reads the same fit 0.001754 better
-  against 0.000674, which is outside it. The two readings differ by 1.23 standard errors,
-  so they are one corpus disagreeing with itself rather than two findings, and the games
-  settled it at +54 ±13 over 2,000 at 10+0.1. The corpus is the engine's own play, so the
-  positions it never reaches are unlabelled, and that is the ceiling on what any fit of it
-  can say. The 2026-09-12 corpus holds sixteen times the games and did resolve a fit, at
-  5.6 standard errors, but of fourteen weights rather than 768, so it says the corpus was
-  small for that question as well as the question hard. The tables were refitted jointly
-  with every other weight but material on 59,049 games in September 2026, which five fold
-  cross validation with whole pairs held out, in a harness outside the tree (the tuner here
-  folds by game), reads 0.000832 better than the weights they replaced, against a standard
-  error of 0.000040
-- the harness said otherwise until 2026-09-10, and why is worth keeping. It split the
-  corpus on the fen, and 1,805 of the corpus's 1,809 games had rows on both sides: 53.1% of
-  the held-out rows had the position a ply away, from the same game and carrying the same
-  label, sitting in the training set. Read that way a fit of the same tables came to
-  -0.005831 at 27.8 standard errors, which is what the leak was worth. Any number quoted
-  from a tuner run made before that date is a number on a split that held nothing out
+  [DEVELOPMENT.md](DEVELOPMENT.md)
+- quiescence's delta margins (`DELTA_MARGIN` and `QUEEN_DELTA_MARGIN`) and the margin of
+  quiet futility were set before the evaluation had a net, and have not been measured in
+  games against this one. On the suites 12 of the 164 queen captures gain more than the
+  queen's margin allows, so some are skipped that would have reached alpha
+- the net is trained on the engine's own play, so positions it never reaches are unlabelled
 - a transposition score that came from a repetition or fifty move draw is trusted, except
   within four plies of the fifty move horizon, where every cutoff is refused. The search can
   therefore read a draw down a path that could not reach it; the policies were played against
@@ -219,7 +122,10 @@ worth doing.
 ## Measured and rejected
 
 Ideas that look right on paper and have already been tried. Do not propose one
-of these again without saying what is different this time.
+of these again without saying what is different this time. An entry that reads
+mobility, the king shelter, pawn structure, the king attack zone, the tempo or
+the pair term was measured on an evaluation that had those terms. The net has
+since replaced them.
 
 - Carrying the moving piece in `Play`, to save the `get_piece_index` walks in
   make, unmake and MVV-LVA. Implemented correctly, node counts identical, and
@@ -320,8 +226,9 @@ of these again without saying what is different this time.
   margin's answers cross 1.72 times as often, and the depth four mate in two
   holds down to a margin of 84. Since the tempo term (d1dfe41) that mate is
   lost on the reference at every margin up to a hundred and found from 101,
-  so the shipped margin no longer holds it; the guard is the same mate at
-  depth five, lost at 71 or less. A hundred and twenty read -3 ±10 over 2,500
+  so the shipped margin no longer holds it, and the guard became the same
+  mate at depth five, lost at 71 or less. Under the net on the tables alone
+  the guard is that mate at depth three, lost at 83. A hundred and twenty read -3 ±10 over 2,500
   games (95% -12 to +7) and failed at an LLR of -3.05, which closes that
   widening. A probe of 1,000 games a point with no sprt read sixty at +9.7 ±16
   and two hundred at -4.5 ±16, and sixty sits under the mate boundary. A

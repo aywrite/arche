@@ -217,7 +217,7 @@ jobs:
           max_match_minutes: ${{ inputs.max_match_minutes }}
 
       # What it would take to play this shard again, written whether or not it
-      # finished. scripts/build_corpus.py reads the run, batch and shard lines.
+      # finished. What saves the games reads the run, batch and shard lines.
       - name: Write the manifest
         if: always()
         env:
@@ -292,7 +292,7 @@ jobs:
             tools/config.json
             tools/manifest.txt
           if-no-files-found: warn
-          # the most a public repository allows, and the tuning corpus's shelf
+          # the most a public repository allows, and the training games' shelf
           # life: an expired artifact's games are gone. Written out because the
           # repository default can be lowered
           retention-days: 90

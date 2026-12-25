@@ -13,10 +13,6 @@ mod report_command;
 const ARGUMENTS: [&str; 6] = ["effort", "3", "every", "4", "off", "reverse_futility"];
 
 #[test]
-#[cfg_attr(
-    feature = "machine-test",
-    ignore = "asks for a saving the shipped table's tree shows and the test rank's does not"
-)]
 fn the_effort_argument_prints_a_header_rows_and_two_summaries() {
     let printed = report_command::run(&ARGUMENTS);
     assert!(

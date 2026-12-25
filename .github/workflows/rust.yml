@@ -55,18 +55,6 @@ jobs:
     - name: Run tests
       run: cargo test --workspace --locked
 
-  # the tests and clippy again with the pair term on the seeded rank 8 table,
-  # in debug so the state check runs
-  test-machine:
-    runs-on: ubuntu-latest
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-    - name: Run tests with the pair term on
-      run: cargo test --workspace --locked --features machine-test
-    - name: Run clippy with the pair term on
-      run: cargo clippy --workspace --locked --all-targets --features machine-test -- -D warnings
-
   # .cargo/config.toml builds for x86-64-v2, so every x86 job above runs the
   # quiet ordering's SSE forms; this runs the tests on the scalar forms the
   # baseline archive ships, where a fault in them would otherwise show only

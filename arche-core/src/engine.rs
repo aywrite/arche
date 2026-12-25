@@ -43,12 +43,10 @@ const _: () = assert!(MAX_PLY < u8::MAX);
 // prefers a little less (sixty to a hundred and twenty span about five
 // percent of the count, not monotone). The figure is held above the margin
 // at which a mate in two is lost. With this shortcut alone on the reference
-// that mate is lost at depth five at seventy one or less, which
-// the_reverse_futility_margin_keeps_the_depth_five_mate pins. That test
-// guards only a cut below seventy two, so re-measure before moving the
-// figure. At depth four the boundary is a hundred and one, above this
-// figure; the default search loses that one at every margin from sixty to
-// a hundred. docs/ROADMAP.md has the shadow lane's reading.
+// that mate is lost at depth three at eighty three, and found from eighty
+// four up, which the_reverse_futility_margin_keeps_the_depth_three_mate pins.
+// A new evaluation moves that boundary, so re-measure it with one.
+// docs/ROADMAP.md has the shadow lane's reading.
 const REVERSE_FUTILITY_MARGIN: Score = 100;
 // The deepest node the margin may answer. Four, six and eight give the
 // same bench count to a tenth of a percent.
@@ -79,13 +77,11 @@ const NULL_MOVE_EVAL_CAP: u8 = 3;
 // captured piece counted as fully won, and still be searched in
 // quiescence. The conventional figure for conventional piece values.
 const DELTA_MARGIN: Score = 200;
-// The same when the captured piece is a queen. The pair term prices a queen
-// above her material: taking one off each of the suites' positions moves
-// that term by 140 on average, so her margin is wider by that much. The
-// term gives a knight, a bishop or a rook about 60, which `DELTA_MARGIN`
-// has room for in all but a few captures. Both margins were measured before
-// the evaluation had the net, which moves more captures past them, so they are
-// to be measured again.
+// The same when the captured piece is a queen. The 140 is what a pair term the
+// evaluation once had priced her at above her material. With the net in its
+// place 12 of the suites' 164 queen captures gain more than her margin allows,
+// and no other capture that `DELTA_MARGIN` covers gains more than 94 past it.
+// Neither has been measured in games against the net.
 const QUEEN_DELTA_MARGIN: Score = DELTA_MARGIN + 140;
 // How far either side of the previous iteration's score the root opens.
 // Thirty came from a bench node sweep at depth nine (5902681 has the
@@ -601,8 +597,8 @@ search_config! {
     /// Whether quiescence may skip a capture that leaves the standing eval
     /// a margin short of alpha with its piece counted as fully won.
     delta_margin: true,
-    /// Whether that margin is wider for a captured queen, whom the
-    /// evaluation prices above her material. Rides on `delta_margin`.
+    /// Whether that margin is wider for a captured queen, who can be worth
+    /// more to the evaluation than her material. Rides on `delta_margin`.
     queen_delta_margin: true,
     /// Whether quiescence may skip a capture the swap prices as losing. The
     /// swap sees no pins and nothing beyond its square.
@@ -1294,9 +1290,6 @@ pub struct AlphaBeta {
     /// writes its own before it searches a child, so a read at an earlier
     /// ply is always of the line under way.
     static_evals: [Score; MAX_PLY as usize],
-    /// The leaf terms' memos. Never cleared between searches: an entry is
-    /// read only against the key that wrote it.
-    caches: eval::Caches,
     /// The residual sampler, or none, which is what every constructor
     /// builds. An engine with none takes no branch a search without a
     /// sampler did not take, which the pinned node counts stand on.
@@ -1409,7 +1402,6 @@ impl AlphaBeta {
             quiescence_nodes: 0,
             static_evals: [NO_EVAL; MAX_PLY as usize],
             ordering: MoveOrdering::new(),
-            caches: eval::Caches::default(),
             sampler: None,
             census: None,
             ledger: None,
@@ -1875,10 +1867,10 @@ impl AlphaBeta {
         });
     }
 
-    /// The score at this node, with the memoised terms read from the
-    /// engine's caches. The score is the one `eval::eval` gives.
-    fn eval(&mut self) -> Score {
-        crate::eval::eval_cached(&self.board, &mut self.caches)
+    /// The static evaluation at this node.
+    #[inline]
+    fn eval(&self) -> Score {
+        eval::eval(&self.board)
     }
 
     /// The ply the quiet memories are indexed by at this node, or none when
@@ -2047,9 +2039,9 @@ impl AlphaBeta {
 
     /// What a capture search makes of the position this engine holds, over
     /// the open window and under no limits, so what comes back is a value.
-    /// For the tuner's quiet test. `quiescence` itself stays private,
-    /// because a caller free to choose the window could read a bound as a
-    /// value.
+    /// For the test of a quiet position in `quiet`. `quiescence` itself stays
+    /// private, because a caller free to choose the window could read a bound
+    /// as a value.
     pub(crate) fn quiescence_value(&mut self) -> Score {
         self.begin(Limits::unlimited(), None);
         match self.quiescence(Score::MIN + 1, Score::MAX - 1) {

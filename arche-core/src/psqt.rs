@@ -28,7 +28,7 @@ const fn mirror(array: &[i16; 64]) -> [i16; 64] {
 /// a black piece packed.
 ///
 /// The halves are only independent while each stays inside an `i16`, which
-/// `a_boardful_stays_inside_the_packed_halves` in `tune` holds a boardful to.
+/// `a_boardful_stays_inside_the_packed_halves` holds a boardful to.
 pub const fn pack(mg: i16, eg: i16) -> i32 {
     ((eg as i32) << 16) + mg as i32
 }
@@ -67,13 +67,12 @@ const fn packed(mg: [i16; 64], eg: [i16; 64]) -> [i32; 64] {
 // is why black takes the tables as written and white takes them mirrored.
 //
 // Refitted 2026-09-26 over 59,049 archived strength-run games at 10+0.1,
-// 3,372,298 quiet rows extracted by `arche terms` at 54d85b9, with every
-// weight but material fitted at once: these tables and the four leaf terms,
-// at a ridge of 1e-7 toward the weights these replace. Every table but the
-// king's midgame one is folded left to right; castling is not mirrored, so
-// that one is not. Five fold cross validation with whole pairs of games held
-// out, run in a harness outside the tree (`scripts/tune.py` folds by game),
-// scores 0.083124 at the weights these replace and 0.082291 at these,
+// 3,372,298 quiet rows extracted at 54d85b9, with every weight but material
+// fitted at once: these tables and the four leaf terms the evaluation had
+// then, at a ridge of 1e-7 toward the weights these replace. Every table but
+// the king's midgame one is folded left to right; castling is not mirrored,
+// so that one is not. Five fold cross validation with whole pairs of games held
+// out scores 0.083124 at the weights these replace and 0.082291 at these,
 // -0.000832 against a standard error of 0.000040 over pairs. No sealed group
 // was opened. The fit before this one, over 1,812 games, is 96bad35.
 // Material was held at its shipped values because the delta margin in
@@ -732,6 +731,27 @@ mod tests {
                 (mg_value(-score), eg_value(-score)),
                 (-i32::from(mg), -i32::from(eg))
             );
+        }
+    }
+
+    /// A boardful and not a legal position: what has to hold is the
+    /// arithmetic the accumulator does, and it does not know what is legal.
+    #[test]
+    fn a_boardful_stays_inside_the_packed_halves() {
+        for half in [mg_value, eg_value] {
+            let largest = |entry| {
+                Piece::PIECES
+                    .into_iter()
+                    .map(|piece| {
+                        half(PieceSquareTables::TABLES.get_value(entry, piece, Color::Black)).abs()
+                    })
+                    .max()
+                    .unwrap_or(0)
+            };
+            // white reads the other rank's entry, so a square can hold twice
+            // what black reads there
+            let boardful: i32 = 2 * (0..64).map(largest).sum::<i32>();
+            assert!(boardful < i32::from(i16::MAX), "{}", boardful);
         }
     }
 
