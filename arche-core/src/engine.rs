@@ -43,8 +43,8 @@ const _: () = assert!(MAX_PLY < u8::MAX);
 // prefers a little less (sixty to a hundred and twenty span about five
 // percent of the count, not monotone). The figure is held above the margin
 // at which a mate in two is lost. With this shortcut alone on the reference
-// that mate is lost at depth three at fifty four, and found from fifty
-// five up, which the_reverse_futility_margin_keeps_the_depth_three_mate pins.
+// that mate is lost at depth three at forty three, and found from forty
+// four up, which the_reverse_futility_margin_keeps_the_depth_three_mate pins.
 // A new evaluation moves that boundary, so re-measure it with one.
 // docs/ROADMAP.md has the shadow lane's reading.
 const REVERSE_FUTILITY_MARGIN: Score = 100;
@@ -79,8 +79,8 @@ const NULL_MOVE_EVAL_CAP: u8 = 3;
 const DELTA_MARGIN: Score = 200;
 // The same when the captured piece is a queen. The 140 is what a pair term the
 // evaluation once had priced her at above her material. With the net in its
-// place 15 of the suites' 164 queen captures gain more than her margin allows,
-// and no other capture that `DELTA_MARGIN` covers gains more than 87 past it.
+// place 23 of the suites' 164 queen captures gain more than her margin allows,
+// and no other capture that `DELTA_MARGIN` covers gains more than 148 past it.
 // Neither has been measured in games against the net.
 const QUEEN_DELTA_MARGIN: Score = DELTA_MARGIN + 140;
 // How far either side of the previous iteration's score the root opens.

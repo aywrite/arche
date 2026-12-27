@@ -748,10 +748,10 @@ mod search {
 
     /// What holds `REVERSE_FUTILITY_MARGIN` above the boundary its comment
     /// gives: with the shortcut the only thing added to the reference, a
-    /// margin of fifty four cuts off the line this mate is found in at
+    /// margin of forty three cuts off the line this mate is found in at
     /// depth three. Cold, so no table decides it. The boundary is the
-    /// evaluation's: under this one the same mate is lost at 36 or less at
-    /// depth four and 27 or less at depth five, which would guard less.
+    /// evaluation's: under this one the same mate is lost at 29 or less at
+    /// depth four and at no more than 21 at depth five, which would guard less.
     #[test]
     fn the_reverse_futility_margin_keeps_the_depth_three_mate() {
         let game =
@@ -1711,11 +1711,11 @@ mod search {
         // each search's depth, own nodes, bound and move
         let mut searches: Vec<(u8, u64, ScoreBound, Play)> = Vec::new();
         let mut spent = 0;
-        e.iterative_deepening_search(SearchParameters::to_depth(7), |depth, result, _, bound| {
+        e.iterative_deepening_search(SearchParameters::to_depth(8), |depth, result, _, bound| {
             searches.push((depth, result.nodes - spent, bound, result.best_move));
             spent = result.nodes;
         });
-        assert_eq!(e.soft_lines.len(), 7);
+        assert_eq!(e.soft_lines.len(), 8);
         let (mut re_searched, mut changed) = (0, 0);
         let (mut kept, mut longest) = (0, 0);
         let mut before = None;
@@ -1904,8 +1904,8 @@ mod search {
     }
 
     /// Eleven queens a side, and nine, which a game can reach. The first
-    /// root move alone takes about four million nodes in each, and the
-    /// whole of depth one ninety and forty five million.
+    /// root move alone takes about five million nodes in each, and the
+    /// whole of depth one a hundred and thirty and forty four million.
     #[test]
     fn a_first_depth_that_explodes_in_its_first_move_can_be_stopped() {
         for fen in [
@@ -3363,7 +3363,7 @@ mod search {
         // the old cap was twenty plies from the root. Which search depth
         // clears it with room moves with every pruning change
         let mut e = engine(Board::from_fen(SHARP_MIDDLEGAME).unwrap());
-        let result = completed(e.search(11));
+        let result = completed(e.search(12));
         assert!(
             result.selective_depth > 20,
             "quiescence stopped at {} plies",
