@@ -3071,8 +3071,10 @@ mod search {
     }
 
     /// Whether `played` is worth `score` to the side to move in `fen`, asked
-    /// a ply below the root of an engine with nothing in its table.
-    fn worth(fen: &str, played: &Play, score: Score) -> bool {
+    /// a ply below the root of an engine with nothing in its table. The
+    /// config is the one the score came from, since the taint policies can
+    /// answer a centipawn or two apart.
+    fn worth(fen: &str, played: &Play, score: Score, config: SearchConfig) -> bool {
         let mut board = Board::from_fen(fen).unwrap();
         assert!(
             board.make_move(played),
@@ -3080,7 +3082,8 @@ mod search {
             played,
             fen
         );
-        -completed(reference(board).search(5)).score == score
+        let mut e = AlphaBeta::with_config(board, TABLE_BYTES, config);
+        -completed(e.search(5)).score == score
     }
 
     #[test]
@@ -3101,7 +3104,12 @@ mod search {
         let expected = completed(cold.search(6));
         assert_eq!(result.score, expected.score);
         assert!(
-            worth(fresh, &result.best_move, expected.score),
+            worth(
+                fresh,
+                &result.best_move,
+                expected.score,
+                SearchConfig::reference()
+            ),
             "the warm search returned {}, which is not worth {}",
             result.best_move,
             expected.score
@@ -3136,7 +3144,7 @@ mod search {
         let expected = completed(cold.search(6));
         assert_eq!(result.score, expected.score);
         assert!(
-            worth(fresh, &result.best_move, expected.score),
+            worth(fresh, &result.best_move, expected.score, skipping),
             "the warm search returned {}, which is not worth {}",
             result.best_move,
             expected.score
