@@ -33,7 +33,7 @@ pub const TABLE_BYTES: usize = 16 * 1024 * 1024;
 /// is the gate. A change that moves it in either direction updates this
 /// number in the same commit, and a change that lowers it says what the
 /// positions were spent on.
-pub const EXPECTED_PASSES: usize = 230;
+pub const EXPECTED_PASSES: usize = 232;
 
 /// The count the suite may not go under, whatever a commit says it meant to
 /// spend.
@@ -80,23 +80,22 @@ pub struct AcceptedLoss {
 /// of depth one to three has reached past four moves a ply, so a winning
 /// line with such a quiet in it is not searched at those depths. Each names
 /// what depth six answers with instead and the depth the suite's move comes
-/// back at, read one position at a time on the commit that took the hand
-/// written terms out from beside the net. Two more stood here, WAC.232 and
-/// WAC.239, until a refit of the evaluation found both. This net finds the
-/// second and not the first.
+/// back at, read one position at a time under the net the evaluation has
+/// now. Two more stood here, WAC.232 and WAC.239, until a refit of the
+/// evaluation found both. This net finds the second and not the first.
 ///
 /// A position the suite misses and this list does not name was not
 /// accepted.
 pub const ACCEPTED_LOSSES: &[AcceptedLoss] = &[
     AcceptedLoss {
         id: "WAC.242",
-        why: "depth six answers b1a2 at 74 and the rook to the seventh \
-              comes back at depth nine at 486",
+        why: "depth six answers b2b4 at 74 and the rook to the seventh \
+              comes back at depth nine, at 534 by depth ten",
         until: "0.6.0",
     },
     AcceptedLoss {
         id: "WAC.266",
-        why: "depth six answers f2g3 at -46 and depth nine answers h8h2 \
+        why: "depth six answers f2g3 at -48 and depth eight answers h8h2 \
               with a mate in six",
         until: "0.6.0",
     },

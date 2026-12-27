@@ -748,10 +748,10 @@ mod search {
 
     /// What holds `REVERSE_FUTILITY_MARGIN` above the boundary its comment
     /// gives: with the shortcut the only thing added to the reference, a
-    /// margin of eighty three cuts off the line this mate is found in at
+    /// margin of fifty four cuts off the line this mate is found in at
     /// depth three. Cold, so no table decides it. The boundary is the
-    /// evaluation's: under this one the same mate is lost at 55 or less at
-    /// depth four and 36 or less at depth five, which would guard less.
+    /// evaluation's: under this one the same mate is lost at 36 or less at
+    /// depth four and 27 or less at depth five, which would guard less.
     #[test]
     fn the_reverse_futility_margin_keeps_the_depth_three_mate() {
         let game =
@@ -1392,7 +1392,7 @@ mod search {
     fn a_node_budget_stops_the_search_on_exactly_that_node() {
         // a spread of budgets, so the last node falls in the full search,
         // in quiescence and now and then exactly on an iteration's end
-        for limit in (50..6_000).step_by(97) {
+        for limit in (60..6_000).step_by(97) {
             let mut e = engine(Board::new());
             let options = SearchParameters::new(None, nodes_only(limit));
             let mut completed: u64 = 0;
@@ -1422,7 +1422,7 @@ mod search {
         // Under some of these budgets the iteration stops before it has a
         // move, and the depth before answers with what the table holds now
         let mut stale = 0;
-        for limit in (50..6_000).step_by(97) {
+        for limit in (60..6_000).step_by(97) {
             let mut e = AlphaBeta::with_table_bytes(Board::new(), 64 * 1024);
             let options = SearchParameters::new(None, nodes_only(limit));
             let mut reported = (0, 0);
@@ -1445,7 +1445,7 @@ mod search {
         // wherever the root finished a move before the budget ran out, that
         // move answers, and its count is the budget to the node
         let mut deeper = 0;
-        for limit in (50..6_000).step_by(97) {
+        for limit in (60..6_000).step_by(97) {
             let mut e = engine(Board::new());
             let options = SearchParameters::new(None, nodes_only(limit));
             let mut reported = 0;
@@ -1498,7 +1498,7 @@ mod search {
         // iteration has its count raised to cover it, and its time has to
         // be raised with it
         let mut rewritten = 0;
-        for limit in (50..6_000).step_by(97) {
+        for limit in (60..6_000).step_by(97) {
             let mut e = engine(Board::new());
             let options = SearchParameters::new(None, nodes_only(limit));
             let mut reported = None;
@@ -1799,7 +1799,7 @@ mod search {
 
         // the budget wins, on its node
         let mut e = engine(Board::new());
-        let limit = 1_000;
+        let limit = 1_100;
         let options = SearchParameters::new(
             None,
             Limits::starting_now(
@@ -1904,8 +1904,8 @@ mod search {
     }
 
     /// Eleven queens a side, and nine, which a game can reach. The first
-    /// root move alone takes four and nine million nodes here, and the
-    /// whole of depth one thirty and sixty five million.
+    /// root move alone takes about four million nodes in each, and the
+    /// whole of depth one ninety and forty five million.
     #[test]
     fn a_first_depth_that_explodes_in_its_first_move_can_be_stopped() {
         for fen in [
@@ -1927,7 +1927,7 @@ mod search {
     /// best it holds rather than with the move it happened to try first.
     #[test]
     fn a_first_depth_stopped_later_answers_with_the_best_move_it_holds() {
-        let fen = "6QK/q7/q2Q4/krQ4Q/1q3r2/n4qq1/4qn1Q/QQ4q1 w - - 0 40";
+        let fen = "6Q1/3q1q2/Q1QQ2qQ/Q2qq3/KQq3k1/Q3q3/3Q4/1qq5 w - - 0 40";
         for (why, options) in spent_before_it_began() {
             let (e, result) = stopped_in_the_first_depth(fen, why, options);
             let searched = searched_at_the_root(&e);
@@ -3090,7 +3090,7 @@ mod search {
     fn a_warm_cache_matches_cold_across_draw_context() {
         // the key ignores the fifty move counter, so a search a few plies
         // from the draw fills the table with scores true of that path only.
-        // Six of white's moves are worth the answer and the near-draw table
+        // More than one move can be worth the answer and the near-draw table
         // reorders the search, so the move is asserted by what it is worth
         // rather than by name
         let near_draw = "5k2/1p3p1p/p3pK1P/P1P1P3/4bP2/2B5/8/8 w - - 96 112";
