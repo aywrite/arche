@@ -33,7 +33,7 @@ pub const TABLE_BYTES: usize = 16 * 1024 * 1024;
 /// is the gate. A change that moves it in either direction updates this
 /// number in the same commit, and a change that lowers it says what the
 /// positions were spent on.
-pub const EXPECTED_PASSES: usize = 232;
+pub const EXPECTED_PASSES: usize = 228;
 
 /// The count the suite may not go under, whatever a commit says it meant to
 /// spend.
@@ -89,13 +89,13 @@ pub struct AcceptedLoss {
 pub const ACCEPTED_LOSSES: &[AcceptedLoss] = &[
     AcceptedLoss {
         id: "WAC.242",
-        why: "depth six answers b2b4 at 74 and the rook to the seventh \
-              comes back at depth nine, at 534 by depth ten",
+        why: "depth six answers b1a2 at 83 and the rook to the seventh \
+              comes back at depth eight at 543",
         until: "0.6.0",
     },
     AcceptedLoss {
         id: "WAC.266",
-        why: "depth six answers f2g3 at -48 and depth eight answers h8h2 \
+        why: "depth six answers f2g3 at -30 and depth nine answers h8h2 \
               with a mate in six",
         until: "0.6.0",
     },

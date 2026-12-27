@@ -367,25 +367,22 @@ fn the_clear_hash_button_empties_the_table() {
 /// to change its mind.
 const SHARP_MIDDLEGAME: &str = "r1b2rk1/ppp1qppp/4pn2/6N1/Qn1P4/2NBP3/PP3PPP/R3K2R w KQ - 9 12";
 
-/// WAC.021 of the tactical suite. Its depth eight fails high, and its
+/// WAC.021 of the tactical suite. Its depth six fails high, and its
 /// depth nine changes the root move and reports the new move as a floor first.
 const WAC_021: &str = "5rk1/1b3p1p/pp3p2/3n1N2/1P6/P1qB1PP1/3Q3P/4R1K1 w - - 0 1";
-
-/// WAC.037 of the tactical suite. Its depth five fails low.
-const WAC_037: &str = "2r5/2rk2pp/1pn1pb2/pN1p4/P2P4/1N2B3/nPR1KPPP/3R4 b - - 0 1";
 
 #[test]
 fn the_move_a_swap_answers_with_opens_the_last_line_said() {
     // a node budget, so the cut falls on the same node on every machine.
     // It has to land after an iteration reports its floor and before that
-    // iteration ends: depth nine answers d3b1 and finishes at 110,422
-    // nodes, and depth ten reports d3b1 as a floor at 171,478 nodes and
-    // finishes at 241,523. The floor names the move depth nine
+    // iteration ends: depth eleven answers d3e2 and finishes at 374,006
+    // nodes, and depth twelve reports d3e2 as a floor at 592,989 nodes and
+    // finishes at 887,001. The floor names the move depth eleven
     // answered, so the swap is to the same move. The budget moves with the
     // tree, in the commit that moved it
     let mut s = Session::start(&[]);
     s.say(&format!("position fen {}", SHARP_MIDDLEGAME));
-    s.say("go nodes 205000");
+    s.say("go nodes 740000");
     let answer = s.wait_for(|l| l.starts_with("bestmove"));
     let best = move_of(&answer);
     let info = s
@@ -419,13 +416,13 @@ fn line_opens_with(info: &str) -> &str {
 
 #[test]
 fn an_iteration_no_root_move_reached_answers_with_the_depth_before_it() {
-    // depth five of WAC.037 fails low, and the last ceiling names f6g5
-    // where depth four answered a2b4. The budget lands inside the search that
-    // follows, which has reached nothing above alpha by then, so depth
-    // four's move still answers
+    // depth five of the sharp middlegame fails low, and the last ceiling
+    // names a4d1 where depth four answered a1d1. The budget lands inside
+    // the search that follows, which has reached nothing above alpha by
+    // then, so depth four's move still answers
     let mut s = Session::start(&[]);
-    s.say(&format!("position fen {}", WAC_037));
-    s.say("go nodes 7000");
+    s.say(&format!("position fen {}", SHARP_MIDDLEGAME));
+    s.say("go nodes 12000");
     let answer = s.wait_for(|l| l.starts_with("bestmove"));
     let best = move_of(&answer);
 
@@ -477,9 +474,9 @@ fn an_iteration_no_root_move_reached_answers_with_the_depth_before_it() {
         score_of(completed),
         "the last line moved the score the answering depth said"
     );
-    assert_eq!(nodes_of(total), 7000, "the last line is not the budget");
+    assert_eq!(nodes_of(total), 12000, "the last line is not the budget");
     assert!(
-        nodes_of(ceiling) < 7000,
+        nodes_of(ceiling) < 12000,
         "the ceiling already covered the whole search: {}",
         ceiling
     );
@@ -488,21 +485,21 @@ fn an_iteration_no_root_move_reached_answers_with_the_depth_before_it() {
 
 #[test]
 fn a_root_move_that_reaches_beta_is_reported_as_a_floor_and_then_answered_with() {
-    // WAC.021 is worth 132 at depth seven and 160 at depth eight, so d2c3
-    // reaches beta at depth eight, is reported as a floor and is searched
+    // WAC.021 is worth 147 at depth five and 213 at depth six, so d2c3
+    // reaches beta at depth six, is reported as a floor and is searched
     // again with beta raised. Both lines name the same move, because the
     // wider search tries it first. A fixed depth, so nothing is aborted and
     // the only bound a line can carry is the root's own
     let mut s = Session::start(&[]);
     s.say(&format!("position fen {}", WAC_021));
-    s.say("go depth 8");
+    s.say("go depth 6");
     let answer = s.wait_for(|l| l.starts_with("bestmove"));
     let best = move_of(&answer);
 
     let deepest: Vec<&String> = s
         .said
         .iter()
-        .filter(|l| l.starts_with("info depth 8 "))
+        .filter(|l| l.starts_with("info depth 6 "))
         .collect();
     let floor = deepest
         .iter()
@@ -532,7 +529,7 @@ fn a_floor_answers_until_the_wider_search_replaces_it() {
     // search has just shown worse
     let mut s = Session::start(&[]);
     s.say(&format!("position fen {}", WAC_021));
-    s.say("go nodes 90000");
+    s.say("go nodes 68000");
     let answer = s.wait_for(|l| l.starts_with("bestmove"));
     let best = move_of(&answer);
 
