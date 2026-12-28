@@ -237,8 +237,8 @@ since replaced them.
   day. A hundred and twenty five, played together with a tempo term for the side to
   move, read +0 ±8 over 4,000 games and failed at -3.19. None of these points
   resolves from zero, so nothing played supports a narrower margin or a wider
-  one, and a hundred stays. Re-ask with the correction history, which is what
-  would move the clearance the rows are read by.
+  one, and a hundred stayed. Those points were read on the evaluation before the
+  net. Against the net the margin is 65.
 - The delta margin in quiescence, measured on its own. It landed in one pair
   with principal variation search, and the pair's +50 ±24 over 530 games at
   10+0.1 (sprt [0, 10] passed, PR #171) sits on the margin's commit. Turning

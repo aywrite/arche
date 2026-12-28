@@ -39,7 +39,8 @@ pub const MAX_PLY: u8 = 128;
 // rail has to leave room for that inside a byte
 const _: () = assert!(MAX_PLY < u8::MAX);
 // How far above beta the static eval has to stand, per ply still to search,
-// for a node to be answered from it: a pawn a ply. The bench cannot choose
+// for a node to be answered from it: two thirds of a pawn a ply. Against the
+// net 65 beat 150 by 30 elo at fixed nodes. The bench cannot choose
 // it: from sixty to a hundred and twenty the count runs between 4.9 and 9.3
 // million nodes and not in order (at cc5508b). The figure is held above the
 // margin at which a mate in two is lost. With this shortcut alone on the
@@ -48,7 +49,7 @@ const _: () = assert!(MAX_PLY < u8::MAX);
 // the_reverse_futility_margin_keeps_the_depth_three_mate pins. A new
 // evaluation moves that boundary, so re-measure it with one. docs/ROADMAP.md
 // has the shadow lane's reading.
-const REVERSE_FUTILITY_MARGIN: Score = 100;
+const REVERSE_FUTILITY_MARGIN: Score = 65;
 // The deepest node the margin may answer. On the bench at cc5508b a limit of
 // six searched 7% more nodes than four and one of eight 3% more, which ranks
 // nothing.

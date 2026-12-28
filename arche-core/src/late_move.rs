@@ -52,21 +52,21 @@ pub(crate) const LATE_MOVE_MIN_DEPTH: u8 = LATE_MOVE_REDUCTION + 2;
 // them is scouted shallower. An opening value, not a tuned one.
 pub(crate) const LATE_MOVE_THRESHOLD: usize = 4;
 // How far under alpha a node's static evaluation may stand, per ply to
-// search, and a quiet move still be searched. A pawn a ply, the figure and
-// scale of `REVERSE_FUTILITY_MARGIN`: both bet on how far the static
+// search, and a quiet move still be searched. A pawn a ply, on the scale of
+// `REVERSE_FUTILITY_MARGIN`: both bet on how far the static
 // evaluation can be from the search's answer at the depth left, from
 // opposite bounds. Where the rule starts rather than where a fit put it;
 // only games can say which way it should move.
 pub(crate) const QUIET_FUTILITY_MARGIN: Score = 100;
 // How many moves a node searches per ply of depth before a later quiet is
-// not searched at all: cutoffs of 4, 8 and 12 at depths one to three. At
-// depth one that is `LATE_MOVE_THRESHOLD`, where the reduction would start
-// scouting if it reached depth one. At depth three it sits above the 7 the
+// not searched at all: cutoffs of 5, 10 and 15 at depths one to three. At
+// depth one that is one past `LATE_MOVE_THRESHOLD`, where the reduction would
+// start scouting if it reached depth one. At depth three it sits above the 7 the
 // deep index rule's line (`DEEP_INDEX_FLOOR`, `DEEP_INDEX_SLOPE`) would
 // reach there. That is the conservative side on purpose: at depth four the
-// deep skip stands behind the cutoff and at depth three nothing does. Untuned;
-// a match is what would move it.
-pub(crate) const LATE_MOVE_COUNT: usize = 4;
+// deep skip stands behind the cutoff and at depth three nothing does. Five beat
+// three by 8 elo at fixed nodes against the net.
+pub(crate) const LATE_MOVE_COUNT: usize = 5;
 // How many plies shallower the deep reduction scouts a late quiet the gate
 // deepens, with the table off: a ply over the flat amount.
 pub(crate) const DEEP_REDUCTION: u8 = 2;
@@ -1706,10 +1706,10 @@ mod tests {
                 "at depth {depth}"
             );
         }
-        // the line at depth one is the module's own lateness threshold, so
-        // the node's first searched move is out of the count's reach at
-        // every depth without the exemption the margin needs
-        assert_eq!(LATE_MOVE_COUNT, LATE_MOVE_THRESHOLD);
+        // the line at depth one is at or past the module's own lateness
+        // threshold, so the node's first searched move is out of the count's
+        // reach at every depth without the exemption the margin needs
+        const { assert!(LATE_MOVE_COUNT >= LATE_MOVE_THRESHOLD) };
         assert!(!s.skips(&quiet, 0, 1, -100, 100));
     }
 

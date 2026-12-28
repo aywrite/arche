@@ -86,7 +86,7 @@ plus the answer of a small neural net.
   when the static evaluation stands a margin under beta that grows with depth.
   At depths one to three, below that floor, two rules drop a quiet move after
   the node's first: quiet futility, where the static evaluation plus a pawn a
-  ply cannot reach alpha, and a count, once the node has searched four moves a
+  ply cannot reach alpha, and a count, once the node has searched five moves a
   ply.
 - **ordering.rs**: The order moves are tried in. The transposition table's
   move first, then the captures the swap prices as winning or even, by

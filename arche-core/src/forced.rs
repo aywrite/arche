@@ -592,9 +592,11 @@ mod tests {
                 kind.word()
             );
         }
-        // the run above keeps three null moves, too few to stand on, so the
-        // kind is also sampled on its own
-        let report = run(&suite(), None, 6, 10, 400, Kinds::of(&[Kind::NullMove]), 0);
+        // the run above keeps few null moves, too few to stand on, so the
+        // kind is also sampled on its own. Over the bench one forced null move
+        // in fifty leaves the count where it was. The sample is dense enough
+        // that a few of those do not read as one in ten
+        let report = run(&suite(), None, 6, 3, 400, Kinds::of(&[Kind::NullMove]), 0);
         each_row_was_met_and_inverted(&report);
         assert!(
             report

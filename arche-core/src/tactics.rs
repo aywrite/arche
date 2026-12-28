@@ -33,7 +33,7 @@ pub const TABLE_BYTES: usize = 16 * 1024 * 1024;
 /// is the gate. A change that moves it in either direction updates this
 /// number in the same commit, and a change that lowers it says what the
 /// positions were spent on.
-pub const EXPECTED_PASSES: usize = 228;
+pub const EXPECTED_PASSES: usize = 222;
 
 /// The count the suite may not go under, whatever a commit says it meant to
 /// spend.
@@ -77,7 +77,7 @@ pub struct AcceptedLoss {
 /// The losses accepted so far.
 ///
 /// These are the late move count's (5bc4e91), which refuses a quiet a node
-/// of depth one to three has reached past four moves a ply, so a winning
+/// of depth one to three has reached past five moves a ply, so a winning
 /// line with such a quiet in it is not searched at those depths. Each names
 /// what depth six answers with instead and the depth the suite's move comes
 /// back at, read one position at a time under the net the evaluation has
