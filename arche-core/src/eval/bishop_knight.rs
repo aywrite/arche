@@ -14,7 +14,8 @@ use crate::misc::Color;
 
 /// What each step of the bare king towards the corner is worth, by hand. Of
 /// 0, 10, 20, 30, 40 and 80, tried on 24 starts drawn apart from the ones the
-/// tests play, 40 and 80 mated most often and 40 is the smaller.
+/// tests play, 40 and 80 mated most often and 40 is the smaller. That was under
+/// the evaluation of a34dd89, before the net.
 const STEP: i32 = 40;
 
 /// What each step of one king towards the other is worth, by hand. Only 20 was
@@ -59,18 +60,16 @@ fn mating(board: &Position) -> Option<Color> {
         .find(|&color| (bishops | knights) & board.sides(color).1 == 0)
 }
 
-/// White's term less black's, in centipawns, and nothing outside the ending.
+/// White's term less black's, in centipawns, and `None` outside the ending.
 /// Not a packed pair: the material never changes, so there is nothing to
 /// taper.
-pub(crate) fn fold(board: &Position) -> i32 {
-    let Some(strong) = mating(board) else {
-        return 0;
-    };
+pub(crate) fn fold(board: &Position) -> Option<i32> {
+    let strong = mating(board)?;
     let light = board.bishops() & LIGHT_SQUARES != 0;
     let (king, bare) = (board.king_index(strong), board.king_index(!strong));
     let corner = FURTHEST - distance(bare, light);
     let kings = FURTHEST - steps(king, bare);
-    strong.sign() * (STEP * corner + APPROACH * kings)
+    Some(strong.sign() * (STEP * corner + APPROACH * kings))
 }
 
 #[cfg(test)]
@@ -132,8 +131,37 @@ mod tests {
             let [better, worse] =
                 [better, worse].map(|fen| Board::from_fen(&format!("{fen} - - 0 1")).unwrap());
             let mating = better.active_color.sign();
-            assert_eq!(mating * (fold(&better) - fold(&worse)), gain);
+            assert_eq!(
+                mating * (fold(&better).unwrap() - fold(&worse).unwrap()),
+                gain
+            );
             assert!(eval(&better) > eval(&worse));
+        }
+    }
+
+    /// The net is trained on no position of this ending, so it has no say in
+    /// it, whichever side is mating and whichever is to move.
+    #[test]
+    fn the_net_is_left_out_of_the_score() {
+        let mut moved = 0;
+        for fen in BISHOP_AND_KNIGHT {
+            for fen in [fen.to_string(), turned(fen)] {
+                let board = Board::from_fen(&fen).unwrap();
+                let side = board.active_color;
+                let term = side.sign() * fold(&board).unwrap();
+                let expected = i32::from(board.eval.score(side)) + term;
+                assert_eq!(i32::from(eval(&board)), expected, "{fen}");
+                moved += u32::from(board.eval.net.score(side, 4) != 0);
+            }
+        }
+        assert!(moved > 0, "the net says nothing here to leave out");
+    }
+
+    /// The same position with the other side to move.
+    fn turned(fen: &str) -> String {
+        match fen.contains(" w ") {
+            true => fen.replace(" w ", " b "),
+            false => fen.replace(" b ", " w "),
         }
     }
 
@@ -215,18 +243,41 @@ mod tests {
         unreachable!("the fifty move rule ends the game")
     }
 
+    /// Plays every start at once, each on the stack the binary gives the
+    /// engine. A debug build needs most of the two megabytes a thread is given
+    /// otherwise.
+    fn play_out(starts: &[&str], nodes: u64) -> Vec<Option<u32>> {
+        std::thread::scope(|scope| {
+            let games: Vec<_> = starts
+                .iter()
+                .map(|fen| {
+                    std::thread::Builder::new()
+                        .stack_size(8 * 1024 * 1024)
+                        .spawn_scoped(scope, move || plies_to_mate(fen, nodes))
+                        .unwrap()
+                })
+                .collect();
+            games.into_iter().map(|game| game.join().unwrap()).collect()
+        })
+    }
+
+    /// The net scoring this ending too mated from four of these eight. One is
+    /// allowed to be missed, since a change to the search can cost one.
+    #[test]
+    fn the_first_eight_starts_are_mated_but_for_one_at_most() {
+        let games = play_out(&BISHOP_AND_KNIGHT[..8], GAME_NODES[0]);
+        let mates = games.iter().flatten().count();
+        assert!(mates >= 7, "{mates} of 8 mated: {games:?}");
+    }
+
     /// How many of the fixed starts end in mate at each node count, and the plies
     /// each took. With best play none needs more than sixty six.
     #[test]
     #[ignore = "a reading rather than a check: run by name with --nocapture"]
     fn the_bishop_and_knight_mate_is_played() {
         for nodes in GAME_NODES {
-            let games = std::thread::scope(|scope| {
-                BISHOP_AND_KNIGHT
-                    .map(|fen| scope.spawn(move || plies_to_mate(fen, nodes)))
-                    .map(|game| game.join().unwrap())
-            });
-            for (fen, plies) in BISHOP_AND_KNIGHT.iter().zip(games) {
+            let games = play_out(&BISHOP_AND_KNIGHT, nodes);
+            for (fen, plies) in BISHOP_AND_KNIGHT.iter().zip(&games) {
                 println!("{plies:>10?}  {fen}");
             }
             let mates: Vec<u32> = games.into_iter().flatten().collect();

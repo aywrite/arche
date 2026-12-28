@@ -504,8 +504,9 @@ quiet positions 18 in_check 1 unsettled 8 drawn 0 adjusted 0 kept 9
 `unsettled` counts the positions a capture search moved, stalemates of a side
 with only pawns and a king among them. `drawn` counts the positions whose
 material cannot mate, which the evaluation answers with a hard zero, and
-`adjusted` the bishop and knight mates, which have a term of their own. The net
-does not decide those, so there is nothing for it to learn from them.
+`adjusted` the bishop and knight mates, which a term of their own scores in place
+of the net. The net does not decide those, so there is nothing for it to learn
+from them.
 
 ## What the table's key signature costs
 
