@@ -1701,47 +1701,54 @@ mod search {
 
     /// Each completed depth hands the soft line its root nodes over every
     /// search of the depth. The sharp middlegame fails low at depth five,
-    /// so that depth's total is more than its last search counted.
+    /// so that depth's total is more than its last search counted. The
+    /// starting position keeps a move for more than one depth, which is
+    /// what shows the count carried from each depth to the next.
     #[test]
     fn a_depth_counts_its_root_nodes_over_its_re_searches() {
-        let mut e = engine(Board::from_fen(SHARP_MIDDLEGAME).unwrap());
-        // each search's depth, own nodes, bound and move
-        let mut searches: Vec<(u8, u64, ScoreBound, Play)> = Vec::new();
-        let mut spent = 0;
-        e.iterative_deepening_search(SearchParameters::to_depth(8), |depth, result, _, bound| {
-            searches.push((depth, result.nodes - spent, bound, result.best_move));
-            spent = result.nodes;
-        });
-        assert_eq!(e.soft_lines.len(), 8);
-        let (mut re_searched, mut changed) = (0, 0);
-        let (mut kept, mut longest) = (0, 0);
-        let mut before = None;
-        for (depth, line) in (1..).zip(&e.soft_lines) {
-            let of_depth: Vec<_> = searches.iter().filter(|s| s.0 == depth).collect();
-            let &&(_, last, bound, play) = of_depth.last().unwrap();
-            assert_eq!(bound, ScoreBound::Exact);
-            assert!(line.chosen <= line.total, "depth {depth}");
-            // every node of the depth's searches but the root's own
-            let nodes: u64 = of_depth.iter().map(|s| s.1 - 1).sum();
-            assert_eq!(line.total, nodes, "depth {depth}");
-            if of_depth.len() > 1 {
-                assert!(line.total > last, "depth {depth}");
-                re_searched += 1;
-            }
-            assert_eq!(
-                line.changed,
-                before.is_some_and(|before| before != play),
-                "depth {depth}"
+        let (mut re_searched, mut changed, mut longest) = (0, 0, 0);
+        for fen in [SHARP_MIDDLEGAME, crate::STARTING_FEN] {
+            let mut e = engine(Board::from_fen(fen).unwrap());
+            // each search's depth, own nodes, bound and move
+            let mut searches: Vec<(u8, u64, ScoreBound, Play)> = Vec::new();
+            let mut spent = 0;
+            e.iterative_deepening_search(
+                SearchParameters::to_depth(8),
+                |depth, result, _, bound| {
+                    searches.push((depth, result.nodes - spent, bound, result.best_move));
+                    spent = result.nodes;
+                },
             );
-            changed += usize::from(line.changed);
-            kept = if before == Some(play) { kept + 1 } else { 0 };
-            assert_eq!(line.kept, kept, "depth {depth}");
-            longest = longest.max(kept);
-            before = Some(play);
+            assert_eq!(e.soft_lines.len(), 8, "{fen}");
+            let mut kept = 0;
+            let mut before = None;
+            for (depth, line) in (1..).zip(&e.soft_lines) {
+                let of_depth: Vec<_> = searches.iter().filter(|s| s.0 == depth).collect();
+                let &&(_, last, bound, play) = of_depth.last().unwrap();
+                assert_eq!(bound, ScoreBound::Exact);
+                assert!(line.chosen <= line.total, "{fen} depth {depth}");
+                // every node of the depth's searches but the root's own
+                let nodes: u64 = of_depth.iter().map(|s| s.1 - 1).sum();
+                assert_eq!(line.total, nodes, "{fen} depth {depth}");
+                if of_depth.len() > 1 {
+                    assert!(line.total > last, "{fen} depth {depth}");
+                    re_searched += 1;
+                }
+                assert_eq!(
+                    line.changed,
+                    before.is_some_and(|before| before != play),
+                    "{fen} depth {depth}"
+                );
+                changed += usize::from(line.changed);
+                kept = if before == Some(play) { kept + 1 } else { 0 };
+                assert_eq!(line.kept, kept, "{fen} depth {depth}");
+                longest = longest.max(kept);
+                before = Some(play);
+            }
         }
         assert!(re_searched > 0, "no depth searched again");
         assert!(changed > 0, "no depth changed its move");
-        assert!(longest > 0, "no depth kept its move");
+        assert!(longest > 1, "no move was kept for a second depth");
     }
 
     /// A search stopped by its budget says it spent the budget, whichever
@@ -1902,7 +1909,8 @@ mod search {
 
     /// Eleven queens a side, and nine, which a game can reach. The first
     /// root move alone runs past the nodes a first depth is always given, and
-    /// the whole of depth one takes tens of millions.
+    /// the whole of depth one takes tens of millions. No score has come back
+    /// by then, so the answer carries the evaluation of the root.
     #[test]
     fn a_first_depth_that_explodes_in_its_first_move_can_be_stopped() {
         for fen in [
@@ -1916,6 +1924,7 @@ mod search {
                     vec![result.best_move],
                     "{fen}, {why}"
                 );
+                assert_eq!(result.score, e.eval(), "{fen}, {why}");
             }
         }
     }

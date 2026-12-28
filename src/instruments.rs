@@ -580,34 +580,24 @@ mod tests {
         bench::parse_epd(&std::fs::read_to_string(path).expect(path))
     }
 
-    /// A file that opens and holds no position, written for one test and
-    /// removed after. The name carries the test's so parallel tests do not
-    /// share a file.
-    struct Unpositioned {
+    /// A suite written for one test and removed after. The name carries the
+    /// test's so parallel tests do not share a file.
+    struct Written {
         path: String,
     }
 
-    impl Unpositioned {
-        fn written(test: &str) -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "arche-{}-{}-unpositioned.epd",
-                test,
-                std::process::id()
-            ));
-            std::fs::write(
-                &path,
-                "# a comment and nothing else
-
-",
-            )
-            .expect("the temp dir takes a file");
-            Unpositioned {
+    impl Written {
+        fn suite(test: &str, text: &str) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("arche-{}-{}.epd", test, std::process::id()));
+            std::fs::write(&path, text).expect("the temp dir takes a file");
+            Written {
                 path: path.to_string_lossy().into_owned(),
             }
         }
     }
 
-    impl Drop for Unpositioned {
+    impl Drop for Written {
         fn drop(&mut self) {
             let _ = std::fs::remove_file(&self.path);
         }
@@ -707,7 +697,7 @@ mod tests {
     #[test]
     fn every_instrument_that_takes_a_suite_refuses_one_that_is_no_suite() {
         let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
-        let empty = Unpositioned::written("instruments");
+        let empty = Written::suite("refused", "# a comment and nothing else\n\n");
         for instrument in &INSTRUMENTS {
             let command = instrument.command;
             if !command.keywords.iter().any(|keyword| keyword.word == "epd") {
@@ -888,6 +878,32 @@ mod tests {
             assert_eq!(positions, from_file(path), "{line}");
             assert_ne!(positions, bench::positions(), "{line}");
         }
+    }
+
+    /// A run handed the bench's positions would still name the file in its
+    /// header, so the count of positions is what says the file was searched.
+    #[test]
+    fn every_instrument_that_takes_a_suite_searches_it() {
+        let fen = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3";
+        let one = Written::suite("searched", &format!("{fen}\n"));
+        let mut ran = 0;
+        for instrument in &INSTRUMENTS {
+            let command = instrument.command;
+            if !command.keywords.iter().any(|keyword| keyword.word == "epd") {
+                continue;
+            }
+            let depth = if command.depth { " 3" } else { "" };
+            let line = format!("{}{depth} epd {}", command.name, one.path);
+            let Ok(run) = (instrument.read)(&Params::of(&line)) else {
+                panic!("{line} was refused");
+            };
+            let printed = run().expect(&line).to_string();
+            let header = printed.lines().next().unwrap_or("");
+            assert!(header.contains(&format!(" epd {} ", one.path)), "{header}");
+            assert!(header.contains(" positions 1 "), "{header}");
+            ran += 1;
+        }
+        assert_eq!(ran, 5);
     }
 
     /// The switch and the budget are the effort argument's own.

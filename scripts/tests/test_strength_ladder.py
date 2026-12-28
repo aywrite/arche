@@ -14,9 +14,12 @@ stage that lost its index would replay another's openings, and the pairs would
 be pooled as though they were new games.
 """
 
+import os
 import re
+import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -38,6 +41,16 @@ def workflow(path):
 def stages(jobs):
     """The ladder's jobs, in the order the file writes them."""
     return {name: job for name, job in jobs.items() if job.get("uses") == CALLS}
+
+
+def actions(jobs):
+    """The step that uses each action, by the action's own name."""
+    return {
+        step["uses"].split("@")[0].rsplit("/", 1)[-1]: step
+        for job in jobs.values()
+        for step in job["steps"]
+        if "uses" in step
+    }
 
 
 def test_the_stages_run_one_after_another_and_stop_when_the_test_decides():
@@ -125,12 +138,7 @@ def test_a_batch_hands_on_the_opening_it_ended_at():
     counts it can start among the openings the first run played, and those
     pairs are counted twice."""
     jobs = workflow(BATCH)["jobs"]
-    steps = {
-        step["uses"].split("@")[0].rsplit("/", 1)[-1]: step
-        for job in jobs.values()
-        for step in job["steps"]
-        if "uses" in step
-    }
+    steps = actions(jobs)
     assert steps["play-shard"]["with"]["prior_pairs"] == "${{ inputs.prior_pairs }}"
     assert steps["summarise-match"]["with"]["next_opening"] == (
         "${{ steps.opening.outputs.next }}"
@@ -163,15 +171,117 @@ def test_a_run_is_refused_above_the_stages_there_are():
 
 def test_the_stages_hand_over_every_input_the_batch_workflow_takes():
     """A reusable workflow refuses a call that misses a required input or
-    names one it does not take, so this only moves the failure off the runner
-    and into the tests. It is worth the move: the call is an hour of play in."""
+    names one it does not take, but an optional input left out is played as
+    its default in silence: a time odds match without its second clock gives
+    both sides the same one."""
     # yaml reads a bare on: as a boolean, so the triggers are under True
     takes = workflow(BATCH)[True]["workflow_call"]["inputs"]
-    required = {name for name, spec in takes.items() if spec.get("required")}
-    for name, job in stages(workflow(STRENGTH)["jobs"]).items():
+    ladder = stages(workflow(STRENGTH)["jobs"])
+    first = next(iter(ladder.values()))["with"]
+    for name, job in ladder.items():
         handed = set(job["with"])
-        assert required <= handed, f"{name} misses {sorted(required - handed)}"
+        assert handed >= set(takes), f"{name} misses {sorted(set(takes) - handed)}"
         assert handed <= set(takes), f"{name} names {sorted(handed - set(takes))}"
+        # what tells the stages apart, each checked above
+        for key in handed - {"batch", "prior_pairs"}:
+            assert job["with"][key] == first[key], f"{name} plays another {key}"
+    assert first["prior_pairs"] == "${{ inputs.prior_pairs }}"
+    assert first["time_control"] == "${{ inputs.time_control }}"
+    assert first["candidate_time_control"] == "${{ inputs.candidate_time_control }}"
+
+
+def test_a_shard_plays_the_clocks_and_the_test_it_was_handed():
+    """An action warns about an input it does not take and says nothing about
+    one it was not given, so each is named here."""
+    handed = actions(workflow(BATCH)["jobs"])["play-shard"]["with"]
+    for name in (
+        "batch",
+        "batches",
+        "candidate_time_control",
+        "concurrency",
+        "hash_mb",
+        "max_match_minutes",
+        "pairs",
+        "prior_pairs",
+        "seed",
+        "startup_ms",
+        "time_control",
+    ):
+        assert handed.get(name) == "${{ inputs." + name + " }}", name
+
+
+def test_what_the_summary_says_reaches_the_ladder():
+    """An output that names nothing is an empty string rather than an error.
+    A stage handed an empty prior_pairs opens a new test, and the pairs before
+    it are lost."""
+    batch = workflow(BATCH)
+    told = batch[True]["workflow_call"]["outputs"]
+    summarise = batch["jobs"]["summarise"]
+    # the three summarise-match gives that anything here reads
+    assert set(told) == set(summarise["outputs"]) == {"line", "verdict", "carried"}
+    for name, spec in told.items():
+        assert spec["value"] == "${{ jobs.summarise.outputs." + name + " }}"
+        assert summarise["outputs"][name] == "${{ steps.summary.outputs." + name + " }}"
+    assert actions(batch["jobs"])["summarise-match"]["id"] == "summary"
+
+
+def test_the_summary_reads_this_attempts_games_and_no_others():
+    """A rerun keeps the run id, and the games of the attempt before it are
+    still there to be pooled a second time."""
+    batch = workflow(BATCH)
+    stem = batch["env"]["ARTIFACTS"]
+    for part in ("github.run_id", "github.run_attempt", "inputs.batch)"):
+        assert part in stem, f"{part} is not in the artifact name"
+    used = actions(batch["jobs"])
+    kept = used["upload-artifact"]["with"]["name"]
+    assert kept == "${{ env.ARTIFACTS }}-shard-${{ matrix.shard }}"
+    assert used["download-artifact"]["with"]["pattern"] == (
+        "${{ env.ARTIFACTS }}-shard-*"
+    )
+
+
+def shell(script, where, **env):
+    """A step's script as a runner's bash runs it."""
+    subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+        cwd=where,
+        env={"PATH": os.environ["PATH"], **env},
+        check=True,
+        capture_output=True,
+    )
+
+
+@pytest.mark.parametrize(
+    "ends, found",
+    [
+        (["20168", "20168"], "20168"),
+        # a shard that fell over leaves its line without an opening
+        (["20168", ""], "20168"),
+        (["20168", "20268"], ""),
+        (["", ""], ""),
+    ],
+)
+def test_the_opening_is_read_back_from_the_manifests_the_shards_write(
+    tmp_path, ends, found
+):
+    """The two steps run as the workflow has them, since what joins them is
+    the spelling of one line. Where it is not found the pairs go on without
+    an opening, with a warning and no failure."""
+    jobs = workflow(BATCH)["jobs"]
+    (write,) = [s for s in jobs["play"]["steps"] if "NEXT_OPENING" in str(s)]
+    (find,) = [s for s in jobs["summarise"]["steps"] if s.get("id") == "opening"]
+    assert write["env"]["NEXT_OPENING"] == "${{ steps.play.outputs.next_opening }}"
+    assert actions(jobs)["play-shard"]["id"] == "play"
+    for shard, end in enumerate(ends):
+        played = tmp_path / str(shard)
+        (played / "tools").mkdir(parents=True)
+        shell(write["run"], played, NEXT_OPENING=end, PAIRS="50", BATCHES="1")
+        kept = tmp_path / "shards" / f"shard-{shard}"
+        kept.mkdir(parents=True)
+        (played / "tools" / "manifest.txt").rename(kept / "manifest.txt")
+    output = tmp_path / "output"
+    shell(find["run"], tmp_path, GITHUB_OUTPUT=str(output))
+    assert output.read_text(encoding="utf-8") == f"next={found}\n"
 
 
 def test_a_typed_input_is_never_handed_a_dispatch_input_raw():
