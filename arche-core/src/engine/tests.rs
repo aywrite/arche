@@ -916,8 +916,8 @@ mod search {
     }
 
     #[test]
-    fn a_captured_queen_is_given_the_wider_margin() {
-        use crate::engine::{DELTA_MARGIN, QUEEN_DELTA_MARGIN};
+    fn a_captured_queen_or_rook_is_given_its_own_margin() {
+        use crate::engine::{DELTA_MARGIN, QUEEN_DELTA_MARGIN, ROOK_DELTA_MARGIN};
         let on = SearchConfig::default();
         let off = SearchConfig::without("queen_delta_margin")
             .unwrap()
@@ -936,11 +936,19 @@ mod search {
         assert_eq!(nodes_with_alpha_past(fen, off, queen + DELTA_MARGIN), 2);
         assert_eq!(nodes_with_alpha_past(fen, off, queen + DELTA_MARGIN + 1), 1);
 
-        // a rook keeps the margin every other piece has
         let fen = "7k/8/8/8/R3r3/8/8/6K1 w - - 0 1";
         let rook = crate::eval::material(Piece::Rook) as Score;
-        assert_eq!(nodes_with_alpha_past(fen, on, rook + DELTA_MARGIN), 2);
-        assert_eq!(nodes_with_alpha_past(fen, on, rook + DELTA_MARGIN + 1), 1);
+        assert_eq!(nodes_with_alpha_past(fen, on, rook + ROOK_DELTA_MARGIN), 2);
+        assert_eq!(
+            nodes_with_alpha_past(fen, on, rook + ROOK_DELTA_MARGIN + 1),
+            1
+        );
+
+        // a bishop keeps the margin the other pieces have
+        let fen = "7k/8/8/8/R3b3/8/8/6K1 w - - 0 1";
+        let bishop = crate::eval::material(Piece::Bishop) as Score;
+        assert_eq!(nodes_with_alpha_past(fen, on, bishop + DELTA_MARGIN), 2);
+        assert_eq!(nodes_with_alpha_past(fen, on, bishop + DELTA_MARGIN + 1), 1);
     }
 
     #[test]

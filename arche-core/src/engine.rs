@@ -77,12 +77,14 @@ const NULL_MOVE_EVAL_CAP: u8 = 3;
 // captured piece counted as fully won, and still be searched in
 // quiescence. The conventional figure for conventional piece values.
 const DELTA_MARGIN: Score = 200;
-// The same when the captured piece is a queen. The 140 is what a pair term the
-// evaluation once had priced her at above her material. With the net in its
-// place 23 of the suites' 164 queen captures gain more than her margin allows,
-// and no other capture that `DELTA_MARGIN` covers gains more than 148 past it.
-// Neither has been measured in games against the net.
-const QUEEN_DELTA_MARGIN: Score = DELTA_MARGIN + 140;
+// The same for a captured rook and a captured queen. The net prices both above
+// their material: over 600 game positions a third of the rook captures the
+// swap does not price as losing gained more than 200 past the rook, and a
+// quarter of the queen captures more than 340 past the queen. Before the net
+// one in fifty and one in two hundred did. The knight, the bishop and the
+// pawn are still close to `DELTA_MARGIN`.
+const ROOK_DELTA_MARGIN: Score = DELTA_MARGIN + 70;
+const QUEEN_DELTA_MARGIN: Score = DELTA_MARGIN + 400;
 // How far either side of the previous iteration's score the root opens.
 // Thirty came from a bench node sweep at depth nine (5902681 has the
 // table) and was not played against another width until fifteen beat it
@@ -153,10 +155,10 @@ fn tried_before<'a>(
 /// as fully won is expected to be worth less than alpha. Which captures it
 /// applies to is the caller's, and the move loop says why.
 fn short_of_alpha(config: SearchConfig, standing: Score, captured: Piece, alpha: Score) -> bool {
-    let margin = if config.queen_delta_margin && captured == Piece::Queen {
-        QUEEN_DELTA_MARGIN
-    } else {
-        DELTA_MARGIN
+    let margin = match captured {
+        Piece::Queen if config.queen_delta_margin => QUEEN_DELTA_MARGIN,
+        Piece::Rook => ROOK_DELTA_MARGIN,
+        _ => DELTA_MARGIN,
     };
     standing + eval::material(captured) as Score + margin < alpha
 }
