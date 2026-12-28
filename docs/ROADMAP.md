@@ -46,9 +46,10 @@ worth doing.
   vectors of the same size and not between a term and its absence; the figures are in
   [DEVELOPMENT.md](DEVELOPMENT.md)
 - quiescence's delta margins (`DELTA_MARGIN` and `QUEEN_DELTA_MARGIN`) and the margin of
-  quiet futility were set before the evaluation had a net, and have not been measured in
-  games against this one. On the suites 23 of the 164 queen captures gain more than the
-  queen's margin allows, so some are skipped that would have reached alpha
+  quiet futility were set before the evaluation had a net. On the suites 23 of the 164 queen
+  captures gain more than the queen's margin allows, so some are skipped that would have
+  reached alpha. Widening the delta margins, and moving all three in a joint tune, have been
+  measured against the net and rejected (below)
 - the net is trained on the engine's own play, so positions it never reaches are unlabelled
 - a transposition score that came from a repetition or fifty move draw is trusted, except
   within four plies of the fifty move horizon, where every cutoff is refused. The search can
@@ -254,6 +255,25 @@ since replaced them.
   captured queen has since been widened to 340 on a switch of its own,
   `queen_delta_margin`, which read +3 ±8 over 3,000 games at 10+0.1 (sprt
   [-10, 0] passed). That says it costs nothing, not that it gains.
+- Widening the delta margin of a captured rook to 270 and of a captured queen to 600,
+  against the net. A third of the rook captures gained more than the 200 allowed, from one
+  in fifty before the net. Searching them read -3 ±5 over 5,500 games at 10+0.1 against
+  cc5508b (sprt [0, 5] failed at LLR -3.89, 87572aa). The same change on an earlier net read
+  +4 ±7 over 3,000 games (sprt [-5, 0] unresolved at the cap).
+- Tuning eleven of the search's constants together against the net. SPSA over 25,000 pairs at
+  100,000 nodes a move took reverse futility from 100 to 46, quiet futility from 100 to 37,
+  the skip margin's base from 201 to 131, the null move evaluation unit from 200 to 173, the
+  aspiration width from 15 to 14, the delta margins to 280 for a rook and 418 for a queen, the
+  improving rule's least depth from 5 to 4 and the deep index floor from 8 to 5. The late move
+  count and the singular margin stayed. The set read +21 ±11 over 1,000 other pairs at 200,000
+  nodes a move, and then -4 ±6 over 4,500 games at 10+0.1 against ccb2ef6 (sprt [0, 5] failed
+  at LLR -3.26, a9eb9ec). The games searched about 1.2 million nodes a move, and the candidate
+  ran 2 to 3% slower. A tune worth repeating would run near the node count of the games.
+- A reverse futility margin of 65 with a late move count of 5, for 100 and 4, against the
+  net. A match of 4,096 pairs at 100,000 nodes a move had 65 beating 150 by 30 elo and 5
+  beating 3 by 8. The two together read +7 ±11 over 1,000 pairs at 200,000 nodes, and then
+  -6 ±7 over 3,000 games at 10+0.1 against ccb2ef6 (sprt [0, 5] failed at LLR -3.10,
+  98abce4).
 - Exempting quiet moves that give check from the late move reduction. Lost
   -18 ±18 over 860 games at 10+0.1 (sprt [0, 10] stopped at the time cap with
   the likelihood ratio at -2.72, a fraction from accepting H0, PR #185). The
