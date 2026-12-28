@@ -337,8 +337,8 @@ const _: () = assert_send::<TranspositionTable>();
 
 /// An entry stored this many searches ago or more is replaced whatever its
 /// depth: its score describes repetition and fifty move context the game
-/// has moved past. Twelve is about the window the old ply rule gave: the
-/// twenty ply cap plus three, with a side searching every other ply.
+/// has moved past. Twelve carries over the window of the rule by ply that
+/// this one replaced.
 const STALE_AFTER_SEARCHES: u8 = 12;
 
 /// The generations run from one to this and round again, so generation

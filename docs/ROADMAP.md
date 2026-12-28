@@ -65,10 +65,8 @@ worth doing.
   whose king or rook is not standing on its square is dropped, and so is a square that is not
   on the rank a double push crosses, is occupied, has no pawn placed to take there, or has no
   enemy pawn behind it
-- nothing validates the twenty one `unsafe` operations, thirteen in `board.rs`, five in
-  `transposition.rs` (the `madvise`, the bucket's SSE load, the two unchecked bucket reads
-  and the prefetch), and three blocks of SSE code in `ordering.rs`. `unsafe_op_in_unsafe_fn`
-  is denied in `arche-core/Cargo.toml`, so every one of them sits in a block carrying a
+- nothing validates the `unsafe` operations. `arche-core/Cargo.toml` lists them and
+  denies `unsafe_op_in_unsafe_fn`, so every one of them sits in a block carrying a
   `SAFETY` note, and the `arche` crate forbids unsafe outright. That is the half a compiler
   can check. The other half is Miri, which needs nightly. Each of the generator's six sites,
   and the static exchange gain array's `assume_init`, are ones where a slip is undefined
@@ -81,7 +79,9 @@ worth doing.
   detached board, which writes one slot of an uninitialised board. The ordering's SSE blocks
   are too: a load or a store past the keys, the moves or the history table reads or writes
   memory the array does not own, and so is the table's: an index past the length reads past
-  its end, and the aligned load faults on an address that is not aligned. A slip in the
+  its end, and the aligned load faults on an address that is not aligned. So are the net's
+  two: its AVX2 leaf called on a processor without the instructions, and a load past the
+  end of its lanes or weights. A slip in the
   `madvise` is a refused call or a huge page flag on memory the table does not own, not
   undefined behaviour, and a slip in the prefetch fetches the wrong line, since the
   instruction faults on no address. The exposure is carried knowingly until a scheduled Miri
@@ -455,10 +455,9 @@ since replaced them.
   that move up back for a second pass cost more than they saved. Skipping
   only the run copies that land where they stood is exact and worth
   0.05%, too little to carry.
-- `#[inline(always)]` on the shelter count, `eval::shelter::counts_of`, which
-  moved 127 instructions of 3.4 billion over the bench and is not carried,
-  although the function is read twice at every leaf and quiescence node, where
-  the attribute has paid elsewhere. It is small enough that llvm inlines it
+- `#[inline(always)]` on the king shelter's count, a function the net has since
+  replaced. It moved 127 instructions of 3.4 billion over the bench, although
+  the count was read twice at every leaf: llvm inlined a function that small
   unasked.
 - `#[inline(always)]` on `square_attacked`, 3.7% more instructions, and on
   `Quiet::bonus`, 3.1% more. Both are called from inside a loop the register

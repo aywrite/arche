@@ -66,18 +66,17 @@ const CHANGED_PERCENT: u128 = 65;
 
 /// A move kept for one depth since it was last changed sets the line no
 /// lower than `KEPT_ONCE_PERCENT`, and one kept for two no lower than
-/// `KEPT_TWICE_PERCENT`. Over 1,600 positions from
-/// games against other engines, searched to the nodes the game spent, a
-/// move just changed was changed again at the next depth 46% of the time,
-/// one kept once 31%, one kept twice 24% and one kept six depths or more
-/// 6%.
+/// `KEPT_TWICE_PERCENT`. Over 1,600 positions from games against other
+/// engines, searched to the nodes the game spent, a move just changed was
+/// changed again at the next depth 46% of the time, one kept once 31%, one
+/// kept twice 24% and one kept six depths or more 6%.
 const KEPT_ONCE_PERCENT: u128 = 55;
 const KEPT_TWICE_PERCENT: u128 = 50;
 
 /// A move kept for this many depths in a row or more sets the line no
-/// higher than `LONG_KEPT_PERCENT`. The cap gives back what the
-/// two floors spend: replayed on node clocks over 1,200 of those positions,
-/// the three together spend 0.999 of what the line spent without them.
+/// higher than `LONG_KEPT_PERCENT`. The cap gives back what the two floors
+/// spend: replayed on node clocks over 1,200 of those positions, the three
+/// together spend 0.999 of what the line spent without them.
 const LONG_KEPT_DEPTHS: u32 = 6;
 const LONG_KEPT_PERCENT: u128 = 42;
 

@@ -393,8 +393,9 @@ impl Report {
 /// has measured nothing until the reader knows how many chances it had.
 ///
 /// Not yet columns, each waiting on plumbing outside this module: whether
-/// the side to move is improving (known from depth five alone), the table entry's bound and depth at the
-/// node, and whether the node stood on the line to the root.
+/// the side to move is improving (known from depth five alone), the table
+/// entry's bound and depth at the node, and whether the node stood on the
+/// line to the root.
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         recorder::write_settings(
@@ -734,8 +735,7 @@ mod tests {
     /// from on a warm table. The first assertion is that the two depths
     /// disagree, without which the rest would pass on a table never cleared;
     /// the last two pin the depth as well. Which depths disagree depends on
-    /// the evaluation (five and two stopped disagreeing at the 2026-09-13
-    /// mobility refit), so a failure of the first assertion means picking
+    /// the evaluation, so a failure of the first assertion means picking
     /// another pair.
     #[test]
     fn a_sample_is_replayed_on_a_cold_table() {

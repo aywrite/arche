@@ -614,10 +614,8 @@ mod tests {
         }
     }
 
-    /// The four pieces given an endgame table have one that says something,
-    /// however little: a run that left one of the four an exact copy of its
-    /// midgame twin would mean the vector never reached the file rather than
-    /// that the corpus had nothing to say.
+    /// The knight, the bishop, the rook and the queen each have an endgame
+    /// table of their own rather than a copy of the midgame one.
     #[test]
     fn the_four_new_endgame_tables_no_longer_hold_their_midgame_numbers() {
         for piece in [Piece::Knight, Piece::Bishop, Piece::Rook, Piece::Queen] {
@@ -637,8 +635,7 @@ mod tests {
     ///
     /// The shape tests mostly cannot see one piece handed another's table: a
     /// bishop's and a queen's pass each other's, and so do three of the four
-    /// endgame tables. The bench pins would move, but a commit that re-tunes
-    /// rewrites them anyway. Which array a row names is a question about the
+    /// endgame tables. Which array a row names is a question about the
     /// source, so this reads the source, the way the aliasing test does, and
     /// pins names rather than numbers; which numbers are in each array is the
     /// test below. Of the 28 ways to exchange two of the eight tables this
@@ -680,10 +677,8 @@ mod tests {
     /// is to any of the other ten tables. The closest pair is the bishop and
     /// the queen: the bishop's halves are 102 apart summed over the sixty four
     /// squares, and the nearer of the two to any other piece's table is 158
-    /// from it. A checksum would catch more and is not wanted, for the reason
-    /// the shape tests give, and because a re-tune that carries an exchange
-    /// would recompute it and bless it. This fires on 24 of the 28 exchanges;
-    /// the four it cannot see are a piece's own two halves.
+    /// from it. This fires on 24 of the 28 exchanges; the four it cannot see
+    /// are a piece's own two halves.
     #[test]
     fn each_of_the_four_stays_nearest_its_own_midgame_twin() {
         let entries = |piece, half: fn(i32) -> i32| -> Vec<i32> {

@@ -19,9 +19,9 @@ on:
         required: true
       batches:
         description: >
-          How many batches the test may play. It is what reserves the book:
-          every batch of one test offsets for all of them, so no two play the
-          same opening, and they share a seed because they share a run.
+          How many batches the run may play. Where prior_pairs carries no
+          opening, every batch offsets its slice of the book for all of them,
+          so no two play the same one.
         type: number
         required: true
       prior_pairs:
@@ -68,8 +68,9 @@ on:
         required: true
       seed:
         description: >
-          Picks the region of the book. Every batch of one test is given the
-          same one, and the batch index is what keeps them apart.
+          Picks the region of the book, and the batch index the slice inside
+          it. Neither is read where prior_pairs carries an opening, which is
+          what keeps the later batches of a test apart.
         type: string
         required: true
       time_control:
@@ -217,7 +218,9 @@ jobs:
           max_match_minutes: ${{ inputs.max_match_minutes }}
 
       # What it would take to play this shard again, written whether or not it
-      # finished. What saves the games reads the run, batch and shard lines.
+      # finished. What saves the games reads the two sha lines and
+      # time_control, and takes a clock that names the baseline as an uneven
+      # match.
       - name: Write the manifest
         if: always()
         env:
@@ -244,8 +247,8 @@ jobs:
             echo "book_sha256: ${book_sha}"
             echo "book_openings: ${OPENINGS:-not counted, the shard did not get that far}"
             echo "seed: ${SEED}"
-            # batches of one run repeat each other's shard numbers, so without
-            # these two game sets would carry one name in the corpus
+            # batches of one run repeat each other's shard numbers, so a
+            # manifest read by itself has to say which batch it is
             if [ "$BATCHES" -gt 1 ]; then
               echo "batch: ${BATCH}"
               echo "batches: ${BATCHES}"

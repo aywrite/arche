@@ -19,10 +19,10 @@
 //! as they stand when the search reaches them, so the node count tests pin
 //! when the scoring happens as well as the order.
 //!
-//! Two memories carry across nodes: the killers, the quiet moves that cut
-//! a node off at each distance from the root, and the history, how often
-//! each quiet move has cut off against how often it was tried and did not.
-//! The history has two tables. The butterfly table keys a move by its
+//! Three memories carry across nodes: the killers, the quiet moves that cut
+//! a node off at each distance from the root, and the two tables of the
+//! history, how often each quiet move has cut off against how often it was
+//! tried and did not. The butterfly table keys a move by its
 //! squares alone, and the continuation table keys it by its piece and to
 //! square under the move that reached the node, so a reply is scored
 //! against what it replies to. A quiet's history is the two entries

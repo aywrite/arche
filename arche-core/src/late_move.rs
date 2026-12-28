@@ -178,10 +178,10 @@ pub(crate) struct Search<'a> {
 /// not held, since the loop sorts it under the decision; the calls that
 /// read it are handed it.
 pub(crate) struct Rules {
-    /// The node's static evaluation: what the table's entry held, or
-    /// what `improving` or the shortcuts computed, or none until the first move that needs it. The
-    /// recorders take their own, so a node the gate never reaches never
-    /// computes one.
+    /// The node's static evaluation: what the table's entry held, or what
+    /// `improving` or the shortcuts computed, or none until the first move
+    /// that needs it. The recorders take their own, so a node the gate never
+    /// reaches never computes one.
     pub(crate) eval: Option<Score>,
     /// The node's history denominator, for the recorders. Held rather than
     /// walked again so that every row a node records is read against one
@@ -558,13 +558,13 @@ impl Admission {
 
 /// The gate: whether a move `Rules::reduces` accepted is skipped, or
 /// scouted a ply shallower than the amount alone would give it. A losing
-/// capture takes neither: the skip's margin and the deeper
-/// scout's index floor were both chosen on rows of quiet moves. The skip is
-/// asked first, off the evaluation's margin under beta. Both need the depth
-/// where the deeper scout keeps its full width ply, and neither is offered
-/// a move that gives check, since checks measured as the scout's blind
-/// spot. The check test runs last because the slider probes cost more than
-/// everything before it.
+/// capture takes neither: the skip's margin and the deeper scout's index
+/// floor were both chosen on rows of quiet moves. The skip is asked first,
+/// off the evaluation's margin under beta. Both need the depth where the
+/// deeper scout keeps its full width ply, and neither is offered a move that
+/// gives check, since checks measured as the scout's blind spot. The check
+/// test runs last because the slider probes cost more than everything before
+/// it.
 ///
 /// The ply for a node that is not improving is the node's and not the
 /// move's, so every scout takes it, a losing capture's and a check's too.
@@ -641,7 +641,8 @@ fn deepens(depth: u8, searched: usize) -> bool {
 }
 
 /// How many plies shallower the scout runs. `bonus` is the gate's ply and
-/// the node's for not improving, added to the amount for the reason the module doc gives.
+/// the node's for not improving, added to the amount for the reason the
+/// module doc gives.
 ///
 /// The clamp keeps `depth - 1 - reduction` at one or more, so the scout
 /// keeps a full width ply. It is applied after the bonus because the

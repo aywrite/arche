@@ -454,19 +454,17 @@ mod evaluate {
         }
     }
 
-    /// Material that cannot mate scores zero from either side. The figures in
-    /// the comments are what the evaluation returned before the rule; the
-    /// search played every one of them as a win.
+    /// Material that cannot mate scores zero from either side.
     #[test]
     fn material_that_cannot_mate_scores_zero() {
         for fen in [
-            "8/8/8/8/8/4k3/8/4K1N1 w - - 0 1", // a knight, read as +320 and a table
+            "8/8/8/8/8/4k3/8/4K1N1 w - - 0 1", // a knight
             "8/8/8/8/8/4k3/8/4K1N1 b - - 0 1",
-            "8/8/8/8/8/4k3/8/4KB2 w - - 0 1", // a bishop, +320 and a table
+            "8/8/8/8/8/4k3/8/4KB2 w - - 0 1", // a bishop
             "8/8/8/8/8/4k3/8/4KB2 b - - 0 1",
-            "8/8/8/8/8/4k3/8/4K1NN w - - 0 1", // two knights, +640 and a table
+            "8/8/8/8/8/4k3/8/4K1NN w - - 0 1", // two knights
             "8/8/8/8/8/4k3/8/4K1NN b - - 0 1",
-            "4k3/8/8/8/4K3/8/8/8 w - - 0 1", // already zero, by cancellation
+            "4k3/8/8/8/4K3/8/8/8 w - - 0 1", // two bare kings
             "4k3/8/8/8/4K3/8/8/8 b - - 0 1",
             "4k3/8/8/8/8/B7/8/2B1K3 w - - 0 1",
             "4k3/8/8/8/8/B7/8/2B1K3 b - - 0 1",
@@ -516,10 +514,8 @@ mod evaluate {
             "r3k3/8/8/8/4K3/8/8/R7 w q - 0 1",
             "r3k3/8/8/8/8/8/8/R5K1 w q - 0 1",
         );
-        // a pawn a side, because two bare kings are drawn by material and
-        // both fens would read zero. A pawn does not count towards the phase,
-        // and the pawns stand on the same squares in both fens, away from
-        // either king's files
+        // a pawn a side, which does not count towards the phase, on the same
+        // squares in both fens and away from either king's files
         let ending = centre_over_corner(
             "4k3/p7/8/8/4K3/8/P7/8 w - - 0 1",
             "4k3/p7/8/8/8/8/P7/6K1 w - - 0 1",

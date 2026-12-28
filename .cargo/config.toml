@@ -4,10 +4,10 @@
 # `u64::trailing_zeros` compile to bit twiddling sequences rather than one
 # instruction each. The evaluation counts the pieces with the first and the
 # generator pops bits with the second, so the engine pays on every leaf and
-# every move. Measured over the bench at 6f6dce8, when it was 9,939,754
-# nodes: 17,172,465,531 instructions at the plain target against
-# 14,867,684,066 at v2, 15.50% more at the plain target, with the node count
-# identical. v3 runs 2.68% fewer than v2.
+# every move. Measured over the bench at cc5508b (6,469,276 nodes at every
+# level): 8,655,525,257 instructions at the plain target against
+# 8,322,349,795 at v2, 4.0% more at the plain target. v3 runs 6.9% fewer than
+# v2.
 #
 # v2 is sse4.2 and popcnt (Intel Nehalem, 2008; AMD Bulldozer, 2011). A
 # machine without it needs the baseline build, which the release still ships

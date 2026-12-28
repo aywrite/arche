@@ -1176,7 +1176,8 @@ impl Position {
         key
     }
 
-    /// The occupied squares, for the eval module's recompute walk.
+    /// The occupied squares. The evaluation counts them to choose the net's
+    /// output row, and its recompute walks them.
     pub(crate) fn occupied(&self) -> u64 {
         self.white | self.black
     }
