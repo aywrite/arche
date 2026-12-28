@@ -33,7 +33,7 @@ pub const TABLE_BYTES: usize = 16 * 1024 * 1024;
 /// is the gate. A change that moves it in either direction updates this
 /// number in the same commit, and a change that lowers it says what the
 /// positions were spent on.
-pub const EXPECTED_PASSES: usize = 228;
+pub const EXPECTED_PASSES: usize = 213;
 
 /// The count the suite may not go under, whatever a commit says it meant to
 /// spend.
@@ -43,11 +43,11 @@ pub const EXPECTED_PASSES: usize = 228;
 /// the count walking down until the suite says nothing at all.
 ///
 /// Two hundred and ten was fourteen under the count when the floor was set
-/// (224) and is eleven under the lowest the suite has been gated at (221).
-/// The largest single step down since the suite was first gated is eight
-/// (634083f), so one change spending fourteen fails here rather than being
-/// written down and rearmed. Lowering the floor is a commit whose whole
-/// subject is lowering the floor.
+/// (224) and was eleven under the lowest the suite had been gated at (221)
+/// until the search's constants were tuned against the net. That took fifteen
+/// in one step and left three, so the next change that spends a few positions
+/// fails here rather than being written down and rearmed. Lowering the floor
+/// is a commit whose whole subject is lowering the floor.
 pub const FLOOR: usize = 210;
 
 // Checked by the build rather than the ignored suite run. Strictly under: a

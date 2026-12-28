@@ -52,20 +52,20 @@ pub(crate) const LATE_MOVE_MIN_DEPTH: u8 = LATE_MOVE_REDUCTION + 2;
 // them is scouted shallower. An opening value, not a tuned one.
 pub(crate) const LATE_MOVE_THRESHOLD: usize = 4;
 // How far under alpha a node's static evaluation may stand, per ply to
-// search, and a quiet move still be searched. A pawn a ply, the figure and
-// scale of `REVERSE_FUTILITY_MARGIN`: both bet on how far the static
-// evaluation can be from the search's answer at the depth left, from
-// opposite bounds. Where the rule starts rather than where a fit put it;
-// only games can say which way it should move.
-pub(crate) const QUIET_FUTILITY_MARGIN: Score = 100;
+// search, and a quiet move still be searched. It is on the scale of
+// `REVERSE_FUTILITY_MARGIN`: both bet on how far the static evaluation can
+// be from the search's answer at the depth left, from opposite bounds. The
+// joint tune described there took it down from a hundred, to within a hair
+// of the lowest it was allowed (36), so a narrower one was not asked about.
+pub(crate) const QUIET_FUTILITY_MARGIN: Score = 37;
 // How many moves a node searches per ply of depth before a later quiet is
 // not searched at all: cutoffs of 4, 8 and 12 at depths one to three. At
 // depth one that is `LATE_MOVE_THRESHOLD`, where the reduction would start
-// scouting if it reached depth one. At depth three it sits above the 7 the
-// deep index rule's line (`DEEP_INDEX_FLOOR`, `DEEP_INDEX_SLOPE`) would
+// scouting if it reached depth one. At depth three it sits well above where
+// the deep index rule's line (`DEEP_INDEX_FLOOR`, `DEEP_INDEX_SLOPE`) would
 // reach there. That is the conservative side on purpose: at depth four the
-// deep skip stands behind the cutoff and at depth three nothing does. Untuned;
-// a match is what would move it.
+// deep skip stands behind the cutoff and at depth three nothing does. The
+// joint tune left it here.
 pub(crate) const LATE_MOVE_COUNT: usize = 4;
 // How many plies shallower the deep reduction scouts a late quiet the gate
 // deepens, with the table off: a ply over the flat amount.
@@ -77,10 +77,13 @@ pub(crate) const DEEP_REDUCTION_MIN_DEPTH: u8 = DEEP_REDUCTION + 2;
 const DEEP_REDUCTION_BONUS: u8 = DEEP_REDUCTION - LATE_MOVE_REDUCTION;
 // The shallowest node whose late moves lose a ply more when its static
 // evaluation is not improving. On late quiets sampled over 259 positions at
-// depth 13, the extra ply missed as many good moves under this depth
+// depth 13, the extra ply missed as many good moves under depth five
 // whichever way the evaluation went, and at five and six it missed 0.06% where
-// the evaluation did not rise against 0.14% where it did.
-pub(crate) const IMPROVING_MIN_DEPTH: u8 = 5;
+// the evaluation did not rise against 0.14% where it did. That chose five, on
+// the evaluation before the net, and the joint tune took it to four. At four
+// the clamp in `amount` leaves the ply nothing to add to a move the deep index
+// rule already deepens.
+pub(crate) const IMPROVING_MIN_DEPTH: u8 = 4;
 const IMPROVING_BONUS: u8 = 1;
 // The deepest node either shallow rule decides: a ply under the deep
 // skip's floor, so the two never decide at one depth.
@@ -144,8 +147,9 @@ const fn reduction_table() -> [[u8; 64]; 64] {
 // arche-core/games.epd` at 048dfa7, 19,079 rows at depth four and up) as
 // the model did: 8,451 against 8,459, the two agreeing on 8,325. Against
 // the model in games it read +2 ±9 over 3,000 games at 10+0.1, an sprt of
-// [-10, 0] that passed.
-pub(crate) const SKIP_MARGIN_BASE: i64 = 201;
+// [-10, 0] that passed. That fit's base was 201. The joint tune moved the base
+// against the net and left the slope, so the row counts above are the fit's.
+pub(crate) const SKIP_MARGIN_BASE: i64 = 131;
 pub(crate) const SKIP_MARGIN_SLOPE: i64 = 14;
 // The index the deep reduction's rule wants a move to have reached, and
 // how much further along the order per ply of depth over the floor the
@@ -156,8 +160,10 @@ pub(crate) const SKIP_MARGIN_SLOPE: i64 = 14;
 // by source game. Of 36 candidates (floor 4 to 14, slope 0 to 3) this pair
 // cost the least of those covering within three points of the fitted model
 // it replaced. On the held out half it deepens 77.17% of the scouts at a
-// harmful rate of 0.375%, against the model's 76.84% at 0.312%.
-pub(crate) const DEEP_INDEX_FLOOR: usize = 8;
+// harmful rate of 0.375%, against the model's 76.84% at 0.312%. That pair was
+// a floor of 8 and a slope of 1. The joint tune moved the floor against the
+// net and left the slope.
+pub(crate) const DEEP_INDEX_FLOOR: usize = 5;
 pub(crate) const DEEP_INDEX_SLOPE: usize = 1;
 
 /// What the decision reads of the search: references rather than the
@@ -1663,7 +1669,7 @@ mod tests {
         assert_eq!(f.tt, Table::Miss);
     }
 
-    /// The margin fires where the evaluation plus a pawn a ply lands
+    /// The margin fires where the evaluation plus the margin a ply lands
     /// exactly on alpha, and not one centipawn over it, at both ends of
     /// the rule's depth range. Two depths rather than one, so the test
     /// sees the margin scale with the depth rather than only fire.

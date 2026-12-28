@@ -39,16 +39,20 @@ pub const MAX_PLY: u8 = 128;
 // rail has to leave room for that inside a byte
 const _: () = assert!(MAX_PLY < u8::MAX);
 // How far above beta the static eval has to stand, per ply still to search,
-// for a node to be answered from it: a pawn a ply. The bench cannot choose
-// it: from sixty to a hundred and twenty the count runs between 4.9 and 9.3
-// million nodes and not in order (at cc5508b). The figure is held above the
-// margin at which a mate in two is lost. With this shortcut alone on the
-// reference that mate is lost at depth three at forty three, and found from
-// forty four up, which
+// for a node to be answered from it: half a pawn a ply. It was tuned at fixed
+// nodes against the net, together with the constants here and in
+// `late_move.rs` whose comments say so, and the tune ended at the edge of what
+// it was allowed (45). They were tested as one set, and no one of them has a
+// measured gain of its own. The bench cannot choose it: from sixty to a
+// hundred and twenty the count runs between 4.9 and 9.3 million nodes and not
+// in order (at cc5508b). The figure is held above the margin at which a mate
+// in two is lost, and there is little room left. With this shortcut alone on
+// the reference that mate is lost at depth three at forty three, and found
+// from forty four up, which
 // the_reverse_futility_margin_keeps_the_depth_three_mate pins. A new
 // evaluation moves that boundary, so re-measure it with one. docs/ROADMAP.md
 // has the shadow lane's reading.
-const REVERSE_FUTILITY_MARGIN: Score = 100;
+const REVERSE_FUTILITY_MARGIN: Score = 46;
 // The deepest node the margin may answer. On the bench at cc5508b a limit of
 // six searched 7% more nodes than four and one of eight 3% more, which ranks
 // nothing.
@@ -68,10 +72,9 @@ const NULL_MOVE_MIN_DEPTH: u8 = NULL_MOVE_REDUCTION + 1;
 // does not touch to be read against.
 const NULL_MOVE_DEPTH_DIVISOR: u8 = 6;
 // How far the static evaluation must stand above beta to buy one more ply
-// of reduction: a ply for every two pawns of clearance. The residual
-// sampler's split at this margin (ba921e1) supports the direction of the
-// bet, not its size.
-const NULL_MOVE_EVAL_UNIT: Score = 200;
+// of reduction. The residual sampler's split at 200 (ba921e1) supports the
+// direction of the bet, not its size, and the joint tune moved it from there.
+const NULL_MOVE_EVAL_UNIT: Score = 173;
 // The most plies the margin alone may add. Past three the pass proves
 // almost nothing, whatever the margin says.
 const NULL_MOVE_EVAL_CAP: u8 = 3;
@@ -79,17 +82,20 @@ const NULL_MOVE_EVAL_CAP: u8 = 3;
 // captured piece counted as fully won, and still be searched in
 // quiescence. The conventional figure for conventional piece values.
 const DELTA_MARGIN: Score = 200;
-// The same when the captured piece is a queen. The 140 is what a pair term the
-// evaluation once had priced her at above her material. With the net in its
-// place 23 of the suites' 164 queen captures gain more than her margin allows,
-// and no other capture that `DELTA_MARGIN` covers gains more than 148 past it.
-// Neither has been measured in games against the net.
-const QUEEN_DELTA_MARGIN: Score = DELTA_MARGIN + 140;
+// The same for a captured rook and a captured queen. The net prices both above
+// their material: over 600 game positions a third of the rook captures the
+// swap does not price as losing gained more than 200 past the rook, and a
+// quarter of the queen captures more than 340 past the queen. Before the net
+// one in fifty and one in two hundred did. Both figures are the joint tune's.
+// Widening the two alone, to 270 and 600, failed an sprt of [0, 5] at -3 ±5.
+const ROOK_DELTA_MARGIN: Score = DELTA_MARGIN + 80;
+const QUEEN_DELTA_MARGIN: Score = DELTA_MARGIN + 218;
 // How far either side of the previous iteration's score the root opens.
 // Thirty came from a bench node sweep at depth nine (5902681 has the
 // table) and was not played against another width until fifteen beat it
-// at 10+0.1 (sprt [0, 10] passed, +13 ±9 over 3,400 games, 36ecabc).
-const ASPIRATION_WIDTH: Score = 15;
+// at 10+0.1 (sprt [0, 10] passed, +13 ±9 over 3,400 games, 36ecabc). The
+// joint tune took it to fourteen.
+const ASPIRATION_WIDTH: Score = 14;
 // The first depth the root opens narrow at. Below it the whole iteration
 // costs less than one re-search deeper down. A judgment rather than a
 // swept figure.
@@ -109,7 +115,8 @@ const SINGULAR_MIN_DEPTH: u8 = 8;
 const SINGULAR_ENTRY_SLACK: u8 = 3;
 // How far under the table move's floor, per ply of depth, the excluded
 // search is held to. A second move that comes within it is close enough
-// that the table move is not singular. An opening value; not swept.
+// that the table move is not singular. An opening value, which the joint
+// tune left where it was.
 const SINGULAR_MARGIN: Score = 2;
 
 // The shallowest node searched a ply shallower for want of a table move.
@@ -155,10 +162,10 @@ fn tried_before<'a>(
 /// as fully won is expected to be worth less than alpha. Which captures it
 /// applies to is the caller's, and the move loop says why.
 fn short_of_alpha(config: SearchConfig, standing: Score, captured: Piece, alpha: Score) -> bool {
-    let margin = if config.queen_delta_margin && captured == Piece::Queen {
-        QUEEN_DELTA_MARGIN
-    } else {
-        DELTA_MARGIN
+    let margin = match captured {
+        Piece::Queen if config.queen_delta_margin => QUEEN_DELTA_MARGIN,
+        Piece::Rook => ROOK_DELTA_MARGIN,
+        _ => DELTA_MARGIN,
     };
     standing + eval::material(captured) as Score + margin < alpha
 }
@@ -620,7 +627,7 @@ search_config! {
     /// shallower as a late quiet is, by the table's amount. Rides on
     /// `late_move_reductions`.
     losing_capture_reductions: true,
-    /// Whether a late move at depth five and up is scouted a ply shallower
+    /// Whether a late move at depth four and up is scouted a ply shallower
     /// still when the node's static evaluation is not improving. Rides on
     /// `late_move_reductions`.
     improving_reductions: true,

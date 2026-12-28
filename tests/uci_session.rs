@@ -375,14 +375,14 @@ const WAC_021: &str = "5rk1/1b3p1p/pp3p2/3n1N2/1P6/P1qB1PP1/3Q3P/4R1K1 w - - 0 1
 fn the_move_a_swap_answers_with_opens_the_last_line_said() {
     // a node budget, so the cut falls on the same node on every machine.
     // It has to land after an iteration reports its floor and before that
-    // iteration ends: depth eleven answers d3e2 and finishes at 374,006
-    // nodes, and depth twelve reports d3e2 as a floor at 592,989 nodes and
-    // finishes at 887,001. The floor names the move depth eleven
+    // iteration ends: depth nine answers d3e2 and finishes at 101,553
+    // nodes, and depth ten reports d3e2 as a floor at 131,547 nodes and
+    // finishes at 181,411. The floor names the move depth nine
     // answered, so the swap is to the same move. The budget moves with the
     // tree, in the commit that moved it
     let mut s = Session::start(&[]);
     s.say(&format!("position fen {}", SHARP_MIDDLEGAME));
-    s.say("go nodes 740000");
+    s.say("go nodes 155000");
     let answer = s.wait_for(|l| l.starts_with("bestmove"));
     let best = move_of(&answer);
     let info = s
@@ -417,12 +417,12 @@ fn line_opens_with(info: &str) -> &str {
 #[test]
 fn an_iteration_no_root_move_reached_answers_with_the_depth_before_it() {
     // depth five of the sharp middlegame fails low, and the last ceiling
-    // names a4d1 where depth four answered a1d1. The budget lands inside
+    // names a4d1 where depth four answered d3b1. The budget lands inside
     // the search that follows, which has reached nothing above alpha by
     // then, so depth four's move still answers
     let mut s = Session::start(&[]);
     s.say(&format!("position fen {}", SHARP_MIDDLEGAME));
-    s.say("go nodes 12000");
+    s.say("go nodes 10000");
     let answer = s.wait_for(|l| l.starts_with("bestmove"));
     let best = move_of(&answer);
 
@@ -474,9 +474,9 @@ fn an_iteration_no_root_move_reached_answers_with_the_depth_before_it() {
         score_of(completed),
         "the last line moved the score the answering depth said"
     );
-    assert_eq!(nodes_of(total), 12000, "the last line is not the budget");
+    assert_eq!(nodes_of(total), 10000, "the last line is not the budget");
     assert!(
-        nodes_of(ceiling) < 12000,
+        nodes_of(ceiling) < 10000,
         "the ceiling already covered the whole search: {}",
         ceiling
     );
@@ -529,7 +529,7 @@ fn a_floor_answers_until_the_wider_search_replaces_it() {
     // search has just shown worse
     let mut s = Session::start(&[]);
     s.say(&format!("position fen {}", WAC_021));
-    s.say("go nodes 68000");
+    s.say("go nodes 35500");
     let answer = s.wait_for(|l| l.starts_with("bestmove"));
     let best = move_of(&answer);
 

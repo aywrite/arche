@@ -80,12 +80,12 @@ plus the answer of a small neural net.
   it comes back low. A capture the swap prices as losing is scouted the same
   way, by the table's amount. The scout of a quiet runs a ply shallower
   still once the move's index passes a floor that rises with the node's depth.
-  From depth five every scout at a node runs a ply shallower again when the
+  From depth four every scout at a node runs a ply shallower again when the
   node is not improving, that is when its static evaluation is no higher than
   at the same side's last turn. From depth four a move is not searched at all
   when the static evaluation stands a margin under beta that grows with depth.
   At depths one to three, below that floor, two rules drop a quiet move after
-  the node's first: quiet futility, where the static evaluation plus a pawn a
+  the node's first: quiet futility, where the static evaluation plus a margin a
   ply cannot reach alpha, and a count, once the node has searched four moves a
   ply.
 - **ordering.rs**: The order moves are tried in. The transposition table's

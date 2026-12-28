@@ -611,8 +611,8 @@ mod tests {
             ],
             [
                 [209_251, 7_171, 24_694, 533, 0, 262, 0],
-                [16_555, 1_378, 4_138, 19, 10, 0, 0],
-                [15_559, 1_507, 3_883, 1, 0, 0, 16],
+                [9_255, 1_130, 2_260, 40, 14, 0, 0],
+                [9_812, 1_241, 2_379, 2, 0, 0, 28],
             ],
             "nodes, cutoffs, stores, tainted, tcuts, refused, skipped"
         );
@@ -824,24 +824,24 @@ mod tests {
         assert_eq!(
             counted,
             vec![
-                ("start", 620_238),
-                ("italian", 619_999),
-                ("ruy lopez", 346_145),
-                ("kiwipete", 999_433),
-                ("perft 4", 711_345),
-                ("promotions", 604_419),
-                ("middlegame", 573_427),
-                ("sharp middlegame", 374_006),
-                ("bratko kopec 1", 11_250),
-                ("wac 4", 1_487),
-                ("rook and pawns", 162_471),
-                ("tarrasch", 111_193),
-                ("lucena", 139_680),
-                ("philidor", 134_795),
-                ("minor endgame", 152_328),
-                ("queen endgame", 828_073),
-                ("king and pawn", 49_931),
-                ("trebuchet", 29_056),
+                ("start", 353_217),
+                ("italian", 404_983),
+                ("ruy lopez", 397_408),
+                ("kiwipete", 502_701),
+                ("perft 4", 806_155),
+                ("promotions", 532_412),
+                ("middlegame", 292_124),
+                ("sharp middlegame", 266_991),
+                ("bratko kopec 1", 11_244),
+                ("wac 4", 1_308),
+                ("rook and pawns", 144_914),
+                ("tarrasch", 77_161),
+                ("lucena", 123_090),
+                ("philidor", 212_163),
+                ("minor endgame", 109_469),
+                ("queen endgame", 866_883),
+                ("king and pawn", 33_247),
+                ("trebuchet", 34_833),
             ]
         );
     }

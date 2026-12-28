@@ -12,10 +12,10 @@ mod search {
     use crate::engine::Engine;
     use crate::engine::{
         ASPIRATION_MIN_DEPTH, ASPIRATION_WIDTH, Aspiration, Decision,
-        ITERATIVE_REDUCTION_MIN_DEPTH, Limits, MAX_PLY, NULL_MOVE_MIN_DEPTH, NULL_MOVE_REDUCTION,
-        Play, RootBounds, SINGULAR_ENTRY_SLACK, SINGULAR_MARGIN, SINGULAR_MIN_DEPTH, Score,
-        ScoreBound, SearchConfig, SearchOutcome, SearchParameters, SearchResult, TaintPolicy,
-        Value, null_move_reduction,
+        ITERATIVE_REDUCTION_MIN_DEPTH, Limits, MAX_PLY, NULL_MOVE_EVAL_UNIT, NULL_MOVE_MIN_DEPTH,
+        NULL_MOVE_REDUCTION, Play, RootBounds, SINGULAR_ENTRY_SLACK, SINGULAR_MARGIN,
+        SINGULAR_MIN_DEPTH, Score, ScoreBound, SearchConfig, SearchOutcome, SearchParameters,
+        SearchResult, TaintPolicy, Value, null_move_reduction,
     };
     use crate::late_move::{
         DEEP_REDUCTION, DEEP_REDUCTION_MIN_DEPTH, LATE_MOVE_MIN_DEPTH, LATE_MOVE_REDUCTION,
@@ -916,8 +916,8 @@ mod search {
     }
 
     #[test]
-    fn a_captured_queen_is_given_the_wider_margin() {
-        use crate::engine::{DELTA_MARGIN, QUEEN_DELTA_MARGIN};
+    fn a_captured_queen_or_rook_is_given_its_own_margin() {
+        use crate::engine::{DELTA_MARGIN, QUEEN_DELTA_MARGIN, ROOK_DELTA_MARGIN};
         let on = SearchConfig::default();
         let off = SearchConfig::without("queen_delta_margin")
             .unwrap()
@@ -936,11 +936,19 @@ mod search {
         assert_eq!(nodes_with_alpha_past(fen, off, queen + DELTA_MARGIN), 2);
         assert_eq!(nodes_with_alpha_past(fen, off, queen + DELTA_MARGIN + 1), 1);
 
-        // a rook keeps the margin every other piece has
         let fen = "7k/8/8/8/R3r3/8/8/6K1 w - - 0 1";
         let rook = crate::eval::material(Piece::Rook) as Score;
-        assert_eq!(nodes_with_alpha_past(fen, on, rook + DELTA_MARGIN), 2);
-        assert_eq!(nodes_with_alpha_past(fen, on, rook + DELTA_MARGIN + 1), 1);
+        assert_eq!(nodes_with_alpha_past(fen, on, rook + ROOK_DELTA_MARGIN), 2);
+        assert_eq!(
+            nodes_with_alpha_past(fen, on, rook + ROOK_DELTA_MARGIN + 1),
+            1
+        );
+
+        // a bishop keeps the margin the other pieces have
+        let fen = "7k/8/8/8/R3b3/8/8/6K1 w - - 0 1";
+        let bishop = crate::eval::material(Piece::Bishop) as Score;
+        assert_eq!(nodes_with_alpha_past(fen, on, bishop + DELTA_MARGIN), 2);
+        assert_eq!(nodes_with_alpha_past(fen, on, bishop + DELTA_MARGIN + 1), 1);
     }
 
     #[test]
@@ -2379,8 +2387,10 @@ mod search {
         // `depth - 1 - r` is unsigned at the call site, so every depth a
         // pass is offered at is held to leaving it a number
         let adaptive = SearchConfig::default();
+        let unit = NULL_MOVE_EVAL_UNIT;
+        let steps = [1, 2, 3].map(|n| [n * unit - 1, n * unit]);
         for depth in NULL_MOVE_MIN_DEPTH..=u8::MAX {
-            for eval_beta in [0, 1, 199, 200, 399, 400, 599, 600, 5_000, Score::MAX] {
+            for &eval_beta in [0, 1, 5_000, Score::MAX].iter().chain(steps.as_flattened()) {
                 let r = null_move_reduction(adaptive, depth, eval_beta);
                 assert!(
                     r < depth,
@@ -2426,17 +2436,17 @@ mod search {
     }
 
     #[test]
-    fn the_margin_term_steps_every_two_pawns_and_stops_at_its_cap() {
+    fn the_margin_term_steps_every_unit_and_stops_at_its_cap() {
         // at depth 18 the clamp cannot reach and the depth term gives 5
         let deep = 18;
         for (eval_beta, expected) in [
             (0, 5),
-            (199, 5),
-            (200, 6),
-            (399, 6),
-            (400, 7),
-            (599, 7),
-            (600, 8),
+            (NULL_MOVE_EVAL_UNIT - 1, 5),
+            (NULL_MOVE_EVAL_UNIT, 6),
+            (2 * NULL_MOVE_EVAL_UNIT - 1, 6),
+            (2 * NULL_MOVE_EVAL_UNIT, 7),
+            (3 * NULL_MOVE_EVAL_UNIT - 1, 7),
+            (3 * NULL_MOVE_EVAL_UNIT, 8),
             (5_000, 8),
             (Score::MAX, 8),
         ] {
@@ -3556,7 +3566,7 @@ mod sampling {
     fn the_recorded_beta_is_the_one_the_gate_cleared() {
         let eval = engine(SHARP_MIDDLEGAME).eval();
 
-        // the margin at depth one claims `eval - 100`, which clears a beta
+        // the margin at depth one claims half a pawn less, which clears a beta
         // two hundred under the evaluation
         let beta = eval - 200;
         let taken = shortcut_at(SearchConfig::default(), beta - 1, beta, 1);
@@ -3629,9 +3639,10 @@ mod sampling {
     #[test]
     fn a_candidate_under_the_margin_is_shadowed_and_not_answered() {
         let eval = engine(SHARP_MIDDLEGAME).eval();
-        // a beta fifty under the evaluation is a candidate the margin
-        // declines at depth one
-        let beta = eval - 50;
+        // a beta half the margin under the evaluation is a candidate the
+        // margin declines at depth one
+        let under = REVERSE_FUTILITY_MARGIN / 2;
+        let beta = eval - under;
         let mut e = engine(SHARP_MIDDLEGAME);
         e.arm(Sampler::<Sample>::every(1));
         let mut taint = Taint::default();
@@ -3652,7 +3663,7 @@ mod sampling {
         assert_eq!(taken.len(), 1);
         assert_eq!(taken[0].kind, Shortcut::ShadowFutility);
         assert_eq!(taken[0].beta, beta);
-        assert_eq!(taken[0].eval_beta, 50);
+        assert_eq!(taken[0].eval_beta, i32::from(under));
         assert_eq!(taken[0].claimed, eval - REVERSE_FUTILITY_MARGIN);
         assert!(taken[0].claimed < taken[0].beta);
     }

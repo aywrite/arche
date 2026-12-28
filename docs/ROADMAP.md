@@ -14,7 +14,7 @@ worth doing.
   off a table by the node's depth and the move's index, which took +19 ±11 over 2,000
   games at 10+0.1, and the losing captures are scouted by the same table, which took
   +13 ±8 over 3,500. A node whose static evaluation is not improving adds a ply from
-  depth five. What remains is reading that flag in reverse futility and the late move
+  depth four. What remains is reading that flag in reverse futility and the late move
   count, and reading the history table for which moves are reduced, rather than for how
   far (measured and rejected below)
 - a larger or better trained net. The evaluation is material, the piece square tables and a
@@ -45,10 +45,13 @@ worth doing.
 - the strategic suite's total cannot be read against zero. It discriminates between
   vectors of the same size and not between a term and its absence; the figures are in
   [DEVELOPMENT.md](DEVELOPMENT.md)
-- quiescence's delta margins (`DELTA_MARGIN` and `QUEEN_DELTA_MARGIN`) and the margin of
-  quiet futility were set before the evaluation had a net, and have not been measured in
-  games against this one. On the suites 23 of the 164 queen captures gain more than the
-  queen's margin allows, so some are skipped that would have reached alpha
+- eleven of the search's constants were tuned together against the net, at a fixed node
+  count, and tested as one set. None of them has a measured gain of its own. The margins of
+  reverse futility and quiet futility ended at the edge of what the tune allowed, so where
+  each is best is not known
+- the tactical count stands three over its floor since that tune (213 against 210). At equal
+  nodes the suite reads the same as before it (219 against 217 at 20,000 a position, 251
+  against 251 at 60,000), so the loss is in what one depth sees
 - the net is trained on the engine's own play, so positions it never reaches are unlabelled
 - a transposition score that came from a repetition or fifty move draw is trusted, except
   within four plies of the fifty move horizon, where every cutoff is refused. The search can
@@ -237,8 +240,8 @@ since replaced them.
   day. A hundred and twenty five, played together with a tempo term for the side to
   move, read +0 ±8 over 4,000 games and failed at -3.19. None of these points
   resolves from zero, so nothing played supports a narrower margin or a wider
-  one, and a hundred stays. Re-ask with the correction history, which is what
-  would move the clearance the rows are read by.
+  one, and a hundred stayed. Those points were read on the evaluation before the
+  net. The margin has since come down to 46 in the joint tune against the net.
 - The delta margin in quiescence, measured on its own. It landed in one pair
   with principal variation search, and the pair's +50 ±24 over 530 games at
   10+0.1 (sprt [0, 10] passed, PR #171) sits on the margin's commit. Turning
@@ -254,6 +257,11 @@ since replaced them.
   captured queen has since been widened to 340 on a switch of its own,
   `queen_delta_margin`, which read +3 ±8 over 3,000 games at 10+0.1 (sprt
   [-10, 0] passed). That says it costs nothing, not that it gains.
+- Widening the delta margin of a captured rook to 270 and of a captured queen to 600,
+  against the net. A third of the rook captures gained more than the 200 allowed, from one
+  in fifty before the net. Searching them read -3 ±5 over 5,500 games at 10+0.1 against
+  cc5508b (sprt [0, 5] failed at LLR -3.89, 87572aa). The joint tune that followed set the
+  two at 280 and 418 among nine other constants.
 - Exempting quiet moves that give check from the late move reduction. Lost
   -18 ±18 over 860 games at 10+0.1 (sprt [0, 10] stopped at the time cap with
   the likelihood ratio at -2.72, a fraction from accepting H0, PR #185). The
@@ -533,7 +541,8 @@ since replaced them.
   null move's evaluation unit at 150 in place of 200 read +4 ±8 over 4,000 games (sprt
   [0, 10] unresolved at the cap, LLR -0.55). A probe at half and double, 1,000 games a
   point with no sprt, read 100 at -14.3 ±17 (95% -31 to +2) and 400 at -2.4 ±15, which does
-  not locate the unit's best value. Both constants stay where they were.
+  not locate the unit's best value. Both constants stayed where they were until the joint
+  tune against the net.
 - Reducing less under the null move. At 300,000 nodes a move, 300 pairs each against
   f424675, a depth divisor of 8 in place of 6 read -17 ±23 and a cap of 2 plies in place of
   3 on what the evaluation adds read -12 ±20. The other way, a divisor of 4 read +7 ±21 at
