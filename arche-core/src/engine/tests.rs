@@ -1174,13 +1174,10 @@ mod search {
         };
         const DEPTH: u8 = 6;
         let mut narrowed_somewhere = false;
-        // the promotions position was the third until the pair term's refit
-        // at a ridge of 3e-7, under which a queen and a rook promotion tie
-        // at depth six (573 each) and the two searches break the tie
-        // differently. A tie says nothing about the schedule, so the sharp
-        // middlegame stands in for it. The rook and pawns ending tied the
-        // same way at depth six once the passed pawn squares were scored, and
-        // the quiet middlegame stands in for that
+        // no position here may tie two root moves at this depth: the two
+        // searches break a tie differently, which says nothing about the
+        // schedule. A new evaluation can make one tie, and then another
+        // position has to stand in for it
         for fen in [
             fens::KIWIPETE,
             "r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 1",
@@ -1904,8 +1901,8 @@ mod search {
     }
 
     /// Eleven queens a side, and nine, which a game can reach. The first
-    /// root move alone takes about five million nodes in each, and the
-    /// whole of depth one a hundred and thirty and forty four million.
+    /// root move alone runs past the nodes a first depth is always given, and
+    /// the whole of depth one takes tens of millions.
     #[test]
     fn a_first_depth_that_explodes_in_its_first_move_can_be_stopped() {
         for fen in [
@@ -2170,10 +2167,9 @@ mod search {
         // a tainted entry the reference refuses to cut on still names the
         // move to try first. Seeded with each capture in turn, the capture
         // search's tree has to change with the move named; were the refusal
-        // read as a miss, every seed would search the same tree. Kiwipete was
-        // this fixture until the pair term's refit at a ridge of 3e-7, under
-        // which every one of its eight seeds searches the same 681 nodes. The
-        // promotions position's six seeds search four different trees
+        // read as a miss, every seed would search the same tree. The position
+        // has to be one whose seeds search different trees, which a new
+        // evaluation can change
         let board = Board::from_fen(fens::PROMOTIONS).unwrap();
         let mut probe = board.clone();
         let captures: Vec<Play> = board

@@ -317,10 +317,10 @@ table. The bench searches to a depth, so its opening and middlegame positions
 hold most of its nodes, where a game spends a similar budget on every move and
 most of its moves come after the captures have thinned out. A saving in code
 that runs where captures are dense therefore reads larger on the bench than on
-this suite. Under cachegrind at 9a893f2 (before the swap table), counting each
-source file's lines wherever they were inlined, the swap (`Board::see`) was 6.5%
-of the bench's instructions and 4.1% of the games suite's, `magic.rs` 3.2% and
-1.8%, the files under `eval/` 14.5% and 12.5%, and `engine.rs` 9.7% and 11.5%.
+this suite. Under cachegrind at cc5508b, counting source lines wherever they
+were inlined, the lines of the swap (`Position::see`) were 1.8% of the bench's
+instructions and 1.1% of the games suite's, and those of `engine.rs` 15.4% and
+17.1%.
 
 It is read beside the bench, not in its place. The bench is what the `Bench:`
 trailer states and what the tests pin, and nothing pins the games suite. Its
@@ -570,6 +570,9 @@ commit or a pull request number:
 - `baseline` is what it is measured against, and defaults to the last full
   release, ignoring release candidates
 - `games` and `time_control` are the size and the speed of the match
+- `candidate_time_control` gives the candidate a clock of its own, for a time
+  odds match of one build against itself, and left empty both sides play
+  `time_control`
 - `shards` is how many jobs it is split across
 
 So a change can be measured before it merges by setting `candidate` to its pull
@@ -793,8 +796,9 @@ touching either workflow.
 
 The blitz ladder has eight rungs of eight lineages, four below 3280 and four
 above. It was moved up in December 2026, ahead of the release after v0.4.12.
-That release's engine placed at 3314 ±35 (95%) over 400 games on the previous
-panel of 2825 to 3152 (run 51719940858), above every rung, scoring 97% to 64%.
+The first build with a net (`fdb031a`, since replaced) placed at 3314 ±35 (95%)
+over 400 games on the previous panel of 2825 to 3152 (run 51719940858), above
+every rung, scoring 97% to 64%.
 The rungs disagreed by more than chance allows, implying anything from 3240 to
 3536, so the ladder is centred a little under the figure. Zahak 6.2, Weiss 1.0,
 Stash 25.0, Inanis 1.5.0 and 1.6.0 and Topple 0.8.1 came off, and Black Marlin

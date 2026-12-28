@@ -38,18 +38,20 @@ pub const MAX_PLY: u8 = 128;
 // the root deepens by one more when it is in check, so a depth held to the
 // rail has to leave room for that inside a byte
 const _: () = assert!(MAX_PLY < u8::MAX);
-// How far above beta the static eval has to stand, per ply still to
-// search, for a node to be answered from it: a pawn a ply. The bench
-// prefers a little less (sixty to a hundred and twenty span about five
-// percent of the count, not monotone). The figure is held above the margin
-// at which a mate in two is lost. With this shortcut alone on the reference
-// that mate is lost at depth three at forty three, and found from forty
-// four up, which the_reverse_futility_margin_keeps_the_depth_three_mate pins.
-// A new evaluation moves that boundary, so re-measure it with one.
-// docs/ROADMAP.md has the shadow lane's reading.
+// How far above beta the static eval has to stand, per ply still to search,
+// for a node to be answered from it: a pawn a ply. The bench cannot choose
+// it: from sixty to a hundred and twenty the count runs between 4.9 and 9.3
+// million nodes and not in order (at cc5508b). The figure is held above the
+// margin at which a mate in two is lost. With this shortcut alone on the
+// reference that mate is lost at depth three at forty three, and found from
+// forty four up, which
+// the_reverse_futility_margin_keeps_the_depth_three_mate pins. A new
+// evaluation moves that boundary, so re-measure it with one. docs/ROADMAP.md
+// has the shadow lane's reading.
 const REVERSE_FUTILITY_MARGIN: Score = 100;
-// The deepest node the margin may answer. Four, six and eight give the
-// same bench count to a tenth of a percent.
+// The deepest node the margin may answer. On the bench at cc5508b a limit of
+// six searched 7% more nodes than four and one of eight 3% more, which ranks
+// nothing.
 const REVERSE_FUTILITY_MAX_DEPTH: u8 = 4;
 // How many plies shallower than the node the pass is searched. An opening
 // value; what moves it is a match, not the bench.
@@ -1727,8 +1729,7 @@ impl AlphaBeta {
     ///
     /// The killers and the history are read before `cutoff` teaches them
     /// the move, so a row says what the node knew when it chose. The
-    /// evaluation is computed only for kept events, exact rather than a
-    /// cache read.
+    /// evaluation is computed only for kept events.
     // cold and out of line behind a bare is_some, for `sample`'s reason
     #[cold]
     #[inline(never)]
@@ -2269,8 +2270,8 @@ impl AlphaBeta {
     /// `eval_memo` is filled wherever the gates passed and an evaluation
     /// was read, fired or not, so the move loop does not evaluate twice. It
     /// arrives filled where the node's table entry held the evaluation or
-    /// `improving` computed it, and is then read rather than computed. Alpha is read only for the open
-    /// window and by the instruments.
+    /// `improving` computed it, and is then read rather than computed. Alpha
+    /// is read only for the open window and by the instruments.
     // two arguments past clippy's limit: the root bounds and the evaluation
     // handed back to the loop.
     #[allow(clippy::too_many_arguments)]
@@ -2288,11 +2289,9 @@ impl AlphaBeta {
         let margin = self.config.reverse_futility && depth <= REVERSE_FUTILITY_MAX_DEPTH;
         // no pass directly under a pass, or the search would answer a
         // position from a line neither side moved in. The eval gate below
-        // does not hold it: the window turns round under a pass but the
-        // tempo goes to the other side, so a parent whose eval stood less
-        // than twice the tempo above its beta has a child that passes the
-        // gate too. `can_null` holds it, since a pass's child is searched
-        // with it false
+        // does not hold it, since the net reads the two sides through
+        // weights of their own and a pass's child can clear its own beta
+        // too. `can_null` holds it: that child is searched with it false
         let pass = self.config.null_move && can_null && depth >= NULL_MOVE_MIN_DEPTH;
         if (!margin && !pass)
             || in_check
@@ -3148,8 +3147,7 @@ impl AlphaBeta {
         let mut taint = Taint::default();
         // the node's static evaluation, found in the table's entry or filled
         // by `improving` or the shortcuts, and read by the late move
-        // decision. The entry's
-        // floor is read from the probe's entry too
+        // decision. The entry's floor is read from the probe's entry too
         let table_eval = found.eval();
         let mut eval: Option<Score> = (table_eval != NO_EVAL).then_some(table_eval);
         let floor = found.floor(self.board.line_ply);

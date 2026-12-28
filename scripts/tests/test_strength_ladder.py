@@ -97,7 +97,7 @@ def test_the_stages_count_from_zero_without_a_gap():
     ladder = stages(workflow(STRENGTH)["jobs"])
     played = [job["with"]["batch"] for job in ladder.values()]
     assert played == list(range(len(ladder))), (
-        "the batch index is what offsets a batch's slice of the book, so a "
+        "a batch handed no opening is offset into the book by its index, so a "
         f"repeat or a gap replays another batch's openings: {played}"
     )
 
@@ -111,9 +111,10 @@ def test_every_stage_reserves_the_book_for_the_whole_ladder():
 
 
 def test_the_stages_share_one_seed():
-    """The seed picks the region of the book, and the batch index offsets
-    inside it. Two stages on different seeds would land wherever the two
-    regions happened to, which is the failure a reserved book prevents."""
+    """Where no opening is carried, the seed picks the region of the book
+    and the batch index offsets inside it. Two stages on different seeds
+    would land wherever the two regions happened to, which is the failure a
+    reserved book prevents."""
     ladder = stages(workflow(STRENGTH)["jobs"])
     seeds = {job["with"]["seed"] for job in ladder.values()}
     assert seeds == {"${{ inputs.seed || github.run_id }}"}, seeds

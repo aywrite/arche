@@ -6,10 +6,10 @@
 //!
 //! A repetition or a fifty move draw is true of the line that reached a
 //! position, not of the position, so a zero read back down another line may
-//! be a draw that line cannot reach. The transposition table refuses such a
-//! score for a cutoff and keeps only the move, so the fact has to travel with
-//! the score, through every negation, from the node that found it to the
-//! node that stores it.
+//! be a draw that line cannot reach. Whether the transposition table may cut
+//! off on such a score is the taint policy's to say (`SearchConfig::taint`),
+//! so the fact has to travel with the score, through every negation, from the
+//! node that found it to the node that stores it.
 //!
 //! Mate scores live here too. A mate is scored its line's length in plies
 //! away from `CHECKMATE_SCORE`, so a faster mate wins the comparison.

@@ -160,7 +160,7 @@ plus the answer of a small neural net.
   states and what CI verifies. Beside it, the games suite: positions drawn
   from whole games and searched to a node budget, which weights the phases
   of a game the way play does, for measuring speed.
-- **recorder.rs**: What the four recorders below share: the reservoir that
+- **recorder.rs**: What the five recorders below share: the reservoir that
   hangs off an engine and keeps one node in every n, the loop that searches
   a suite with one armed, and the lanes that keep their samples apart. An
   engine with nothing armed searches the tree it would without them.

@@ -257,10 +257,8 @@ been measured.
 The sampling is the census's. Only a late quiet at a node deep enough to reduce
 offers a scout (a reduced losing capture is not recorded), so the stream is
 sparser than the census's, and every fail low kept costs a reference search in
-the replay. The attention model the skip once read was fitted on positions from
-our own games, one ledger a root, split by opening pair, so a threshold chosen
-off these rows is read back on the other half of the pairs rather than on the
-rows it was chosen on.
+the replay. A threshold chosen off these rows wants reading back on rows it was
+not chosen on, from other games.
 
 The run ends with a line per depth: the scouts (skipped rows are counted apart,
 so the fail low share keeps its denominator), the skipped count, the fail low
@@ -462,12 +460,11 @@ met, rows whose root move changed) and a line per root with what the default
 answered there and the root's id last.
 
 Every kept decision costs a search of its root, so the default rate is one
-decision in 100,000. On the bench that inverts a few dozen decisions at depth
-nine and something over a hundred at depth eleven, and moves a root or two at
-most, which is too few to read a rate from. A reading at depth nine asks for
-something nearer `every 300`. What a changed move cost is not here: a row whose
-root move did not change lost nothing to the decision, and one whose move did
-change needs its two moves valued by a deeper search, offline.
+decision in 100,000. On the bench that is too few to read a rate from. A reading
+at depth nine asks for something nearer `every 300`. What a changed move cost is
+not here: a row whose root move did not change lost nothing to the decision, and
+one whose move did change needs its two moves valued by a deeper search,
+offline.
 
 ## Which positions are quiet
 
@@ -569,7 +566,7 @@ the first entry it accepted, which is a different tree.
 Read the narrow line off a small table. An entry is sixteen bytes, so a megabyte
 holds sixty five thousand, and the bench's default sixteen megabytes a million.
 The larger positions store more entries than a one megabyte table has slots, so
-it fills and its comparisons run past ten million. The default table fills on no
+it fills and its comparisons run into the millions. The default table fills on no
 position. At 6d6cae4 the largest store was perft 4's 839,627, and the audited
 default bench read 44 sixteen bit accepts against 62.249 expected. The command
 does not sweep sizes itself.
