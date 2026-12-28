@@ -150,7 +150,7 @@ plus the answer of a small neural net.
     arithmetic answers on the suites, which a test holds the engine to.
   - **bishop_knight.rs**: Which corners to drive a bare king to when mating
     with a bishop and a knight, and how near the mating king stands. Read in
-    that ending alone.
+    that ending alone, in place of the net.
 - **psqt.rs**: The piece square tables. Every piece has a second table
   for the endgame; both phases are packed into one integer so the taper
   costs one multiply.

@@ -103,9 +103,9 @@ pub(crate) fn material(piece: Piece) -> u32 {
 /// The score of the position from the side to move's point of view.
 ///
 /// Material that cannot mate reads zero, and the bishop and knight mate has a
-/// term added, both in [`minors_alone`]. The checks sit here rather than at
-/// the node because the late move gate and the instruments read this function
-/// too.
+/// term in place of the net, both in [`minors_alone`]. The checks sit here
+/// rather than at the node because the late move gate and the instruments read
+/// this function too.
 #[inline]
 pub(crate) fn eval(board: &Position) -> Score {
     if board.pawns() | board.rooks() | board.queens() == 0 {
@@ -117,7 +117,7 @@ pub(crate) fn eval(board: &Position) -> Score {
 /// Material, the tables and the net, which is the score of every position no
 /// rule below answers.
 #[inline(always)]
-pub(crate) fn fitted(board: &Position) -> Score {
+fn fitted(board: &Position) -> Score {
     let pieces = board.occupied().count_ones();
     let net = board.eval.net.score(board.active_color, pieces) as Score;
     // wraps for a fen of more pieces than a game can have, as `score` does
@@ -133,8 +133,22 @@ fn minors_alone(board: &Position) -> Score {
     if board.drawn_by_material() {
         return 0;
     }
-    let mate = board.active_color.sign() * bishop_knight::fold(board);
-    fitted(board).wrapping_add(mate as Score)
+    // the net is trained on no position of this ending (`arche quiet` turns
+    // them away), and what it answers there can outweigh the term's steps
+    if let Some(mate) = bishop_knight::fold(board) {
+        let mate = board.active_color.sign() * mate;
+        return board
+            .eval
+            .score(board.active_color)
+            .wrapping_add(mate as Score);
+    }
+    fitted(board)
+}
+
+/// Whether the position is the bishop and knight mate, which a term scores in
+/// place of the net.
+pub(crate) fn is_bishop_and_knight_mate(board: &Position) -> bool {
+    bishop_knight::fold(board).is_some()
 }
 
 /// The evaluation's incremental state, hosted by the board. The board's make

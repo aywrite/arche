@@ -71,7 +71,7 @@ pub struct Report {
     pub unsettled: usize,
     /// The material cannot mate, so the evaluation is a hard zero.
     pub drawn: usize,
-    /// The evaluation has the bishop and knight mate's term in it.
+    /// The bishop and knight mate, which a term scores in place of the net.
     pub adjusted: usize,
     pub rows: Vec<Row>,
 }
@@ -97,7 +97,7 @@ pub fn run(positions: &[Position], suite: Option<&str>) -> Report {
             report.unsettled += 1;
         } else if board.drawn_by_material() {
             report.drawn += 1;
-        } else if eval != eval::fitted(&board) {
+        } else if eval::is_bishop_and_knight_mate(&board) {
             report.adjusted += 1;
         } else {
             report.rows.push(Row {
