@@ -324,10 +324,14 @@ mod answers {
         (total * 160 / (255 * 255 * 64)).clamp(-2000, 2000)
     }
 
+    /// Four queens against a bare king. The suites stay well inside the
+    /// limit on what the net may add, and this reaches it.
+    const PAST_THE_LIMIT: &str = "4k3/8/8/8/8/8/8/QQQQK3 w - - 0 1";
+
     #[test]
     fn the_leaf_answers_what_the_definition_does() {
         let mut seen = HashSet::new();
-        for fen in suite_fens() {
+        for fen in suite_fens().into_iter().chain([PAST_THE_LIMIT.to_string()]) {
             let board = Board::from_fen(&fen).unwrap();
             let net = Net::of(pieces_of(&board));
             for side in [Color::Black, Color::White] {
@@ -340,6 +344,7 @@ mod answers {
             }
         }
         assert!(seen.len() > 100, "the net gave {} answers", seen.len());
+        assert!(seen.contains(&2000), "no answer reached the limit");
     }
 
     /// The trainer computes the net in integers too, in python, and wrote its

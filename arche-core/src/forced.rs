@@ -675,22 +675,19 @@ mod tests {
     /// recorded evaluation stands at least the margin under beta.
     #[test]
     fn a_deep_skip_stands_the_margin_under_beta() {
-        let report = run(&suite(), None, 7, 20, 2000, Kinds::ALL, 0);
-        let mut skips = 0;
+        let from = crate::late_move::DEEP_REDUCTION_MIN_DEPTH;
+        let report = run(&suite(), None, 7, 20, 2000, Kinds::of(&[Kind::Skip]), from);
+        assert!(!report.rows.is_empty(), "no skip at the gate's depth");
         for row in &report.rows {
             let e = &row.event;
-            if e.address.kind == Kind::Skip
-                && e.address.depth >= crate::late_move::DEEP_REDUCTION_MIN_DEPTH
-            {
-                assert!(
-                    crate::late_move::under_skip_margin(e.address.depth, i64::from(e.eval_beta)),
-                    "{:?} stood {} from beta",
-                    e.address,
-                    e.eval_beta
-                );
-                skips += 1;
-            }
+            assert_eq!(e.address.kind, Kind::Skip);
+            assert!(e.address.depth >= from, "{:?}", e.address);
+            assert!(
+                crate::late_move::under_skip_margin(e.address.depth, i64::from(e.eval_beta)),
+                "{:?} stood {} from beta",
+                e.address,
+                e.eval_beta
+            );
         }
-        assert!(skips > 0, "no skip at the gate's depth");
     }
 }
