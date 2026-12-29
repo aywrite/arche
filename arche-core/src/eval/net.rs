@@ -337,9 +337,6 @@ mod answers {
             for side in [Color::Black, Color::White] {
                 let answer = net.score(side, board.occupied().count_ones());
                 assert_eq!(i64::from(answer), stated(&board, side), "{}", fen);
-                // the machine that runs this takes one of the two forms above
-                let row = row_for(board.occupied().count_ones());
-                assert_eq!(net.total(side, row), net.total_plain(side, row), "{}", fen);
                 seen.insert(answer);
             }
         }
@@ -397,5 +394,106 @@ mod answers {
             feature(Color::Black, 8, Piece::Pawn, Color::White),
             384 + 48
         );
+    }
+}
+
+/// Each form of the leaf's sum against the definition, called by name. The
+/// engine takes the form the processor allows, so a test that goes through
+/// `total` runs one of them and says nothing about the other. The lanes are
+/// made up, since a legal position reaches few of the values one can hold.
+#[cfg(test)]
+mod leaf_forms {
+    use super::{INPUT_ONE, Net, OUTPUT_BIASES, OUTPUTS, ROWS, WIDTH};
+    use crate::misc::Color;
+    use pretty_assertions::assert_eq;
+    use proptest::prelude::*;
+
+    /// Either side of both ends of the clip, and the ends of the type.
+    const EDGES: [i16; 8] = [i16::MIN, -1, 0, 1, 254, 255, 256, i16::MAX];
+
+    /// Holds one form to the sum at the head of the file, in i64, for both
+    /// sides and every row.
+    fn check(form: fn(&Net, Color, usize) -> i32, lanes: [[i16; WIDTH]; 2]) {
+        let net = Net(lanes);
+        for side in [Color::Black, Color::White] {
+            let halves = [&lanes[side as usize], &lanes[!side as usize]];
+            for row in 0..ROWS {
+                let mut stated = i64::from(OUTPUT_BIASES[row]);
+                for (lanes, weights) in halves.into_iter().zip(&OUTPUTS[row]) {
+                    for (&lane, &weight) in lanes.iter().zip(weights) {
+                        let v = i64::from(lane).clamp(0, INPUT_ONE);
+                        stated += v * v * i64::from(weight);
+                    }
+                }
+                let answer = i64::from(form(&net, side, row));
+                assert_eq!(answer, stated, "{:?} to move, row {}", side, row);
+            }
+        }
+    }
+
+    /// The inputs worth naming: each lane alone at each edge, so a lane left
+    /// out or read against another's weight shows, and for each row the
+    /// lanes that carry the sum furthest either way.
+    fn check_the_edges(form: fn(&Net, Color, usize) -> i32) {
+        for half in 0..2 {
+            for lane in 0..WIDTH {
+                for edge in EDGES {
+                    let mut lanes = [[0; WIDTH]; 2];
+                    lanes[half][lane] = edge;
+                    check(form, lanes);
+                }
+            }
+        }
+        for weights in &OUTPUTS {
+            for sign in [-1, 1] {
+                check(
+                    form,
+                    weights.map(|half| {
+                        half.map(|weight| {
+                            if weight * sign > 0 {
+                                i16::MAX
+                            } else {
+                                i16::MIN
+                            }
+                        })
+                    }),
+                );
+            }
+        }
+    }
+
+    /// Any lanes at all, half of them drawn from about the clip, which a
+    /// draw from the whole of i16 nearly always falls outside.
+    fn any_lanes() -> impl Strategy<Value = [[i16; WIDTH]; 2]> {
+        let lane = prop_oneof![
+            2 => -64i16..320,
+            1 => any::<i16>(),
+            1 => prop::sample::select(EDGES.to_vec()),
+        ];
+        prop::collection::vec(lane, 2 * WIDTH)
+            .prop_map(|lanes| [0, WIDTH].map(|from| std::array::from_fn(|at| lanes[from + at])))
+    }
+
+    #[test]
+    fn the_plain_leaf_sums_what_the_definition_does() {
+        check_the_edges(Net::total_plain);
+        proptest!(|(lanes in any_lanes())| check(Net::total_plain, lanes));
+    }
+
+    /// Fails on a processor without AVX2 rather than passing having run
+    /// nothing. The engine plays there, so the message says how to leave
+    /// this one test out.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn the_avx2_leaf_sums_what_the_definition_does() {
+        assert!(
+            std::arch::is_x86_feature_detected!("avx2"),
+            "this processor has no AVX2, so the AVX2 leaf is not tested here; \
+             `-- --skip the_avx2_leaf` runs the rest"
+        );
+        // SAFETY: the processor has just been asked
+        let form = |net: &Net, side, row| unsafe { net.total_avx2(side, row) };
+        check_the_edges(form);
+        proptest!(|(lanes in any_lanes())| check(form, lanes));
     }
 }
