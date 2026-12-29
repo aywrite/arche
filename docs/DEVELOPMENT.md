@@ -63,6 +63,11 @@ cargo test --workspace --release -- --ignored the_suite_finds_what_it_found_befo
 cargo test --workspace --release -- --ignored the_strategy_suite_scores_what_it_scored_before
 ```
 
+One more ignored test is asked for by name and run by no job:
+`a_side_in_zugzwang_at_every_move_does_not_hide_the_mate` searches a mate in
+ten that the null move used to hide, over 143 million nodes. Run it after a
+change to the null move.
+
 The tactical suite counts how many of its three hundred positions the search
 finds the move in, at a fixed depth with a fixed table, so the count is exact
 and the same on any machine. `EXPECTED_PASSES` in `arche-core/src/tactics.rs`

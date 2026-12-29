@@ -375,14 +375,12 @@ const WAC_021: &str = "5rk1/1b3p1p/pp3p2/3n1N2/1P6/P1qB1PP1/3Q3P/4R1K1 w - - 0 1
 fn the_move_a_swap_answers_with_opens_the_last_line_said() {
     // a node budget, so the cut falls on the same node on every machine.
     // It has to land after an iteration reports its floor and before that
-    // iteration ends: depth eleven answers d3e2 and finishes at 374,006
-    // nodes, and depth twelve reports d3e2 as a floor at 592,989 nodes and
-    // finishes at 887,001. The floor names the move depth eleven
-    // answered, so the swap is to the same move. The budget moves with the
-    // tree, in the commit that moved it
+    // iteration ends: depth five answers d3b5 and finishes at 14,502 nodes,
+    // and depth six reports d3e2 as a floor at 22,144 nodes and finishes at
+    // 28,395. The budget moves with the tree, in the commit that moved it
     let mut s = Session::start(&[]);
     s.say(&format!("position fen {}", SHARP_MIDDLEGAME));
-    s.say("go nodes 740000");
+    s.say("go nodes 25000");
     let answer = s.wait_for(|l| l.starts_with("bestmove"));
     let best = move_of(&answer);
     let info = s

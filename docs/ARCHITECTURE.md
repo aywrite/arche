@@ -70,8 +70,9 @@ plus the answer of a small neural net.
   properly), reverse futility pruning (answer a node from its evaluation
   when that is already far above what the opponent can accept), null move
   pruning (answer it from a reduced search of the position left by passing
-  the move), internal iterative reduction (search a node the table has no
-  move for a ply shallower), the check extension and the singular extension
+  the move, which a side does once on a line), internal iterative reduction
+  (search a node the table has no move for a ply shallower), the check
+  extension and the singular extension
   (search a deep node's table move a ply deeper when a half depth search
   with that move excluded shows nothing else comes close).
 - **late_move.rs**: What a node does with a quiet move its ordering put late.

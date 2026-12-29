@@ -50,6 +50,13 @@ worth doing.
   games against this one. On the suites 23 of the 164 queen captures gain more than the
   queen's margin allows, so some are skipped that would have reached alpha
 - the net is trained on the engine's own play, so positions it never reaches are unlabelled
+- the null move has no verification search. It is refused to a side with only pawns and to
+  a side that has already passed on the line, which covers a side in zugzwang move after
+  move. A side with a piece that is in zugzwang at one move is still answered by its pass:
+  in `8/8/1p1r1k2/p1pPN1p1/P3KnP1/1P6/8/3R4 b - - 0 1` the search finds Nxd5 at depth 13
+  with the null move off and not by depth 23 with it on, and in
+  `7k/5K2/5P1p/3p4/6P1/3p4/8/8 w - - 0 1` it finds g5 at depth 20 with it off and not by
+  depth 26 with it on
 - a transposition score that came from a repetition or fifty move draw is trusted, except
   within four plies of the fifty move horizon, where every cutoff is refused. The search can
   therefore read a draw down a path that could not reach it; the policies were played against

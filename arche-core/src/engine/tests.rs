@@ -2501,6 +2501,41 @@ mod search {
         );
     }
 
+    /// Black's rook is pinned to g1 and takes on f1 or does not move, so
+    /// after Rf1 black is in zugzwang at every move and is mated in ten.
+    /// A pass by black clears beta at any depth where black may pass again
+    /// in the pass's own search: with `one_null_move_a_side` off the score
+    /// was 0, a stalemate line, to depth thirty.
+    ///
+    /// Ignored because the search takes 142,717,756 nodes. Ask for it by
+    /// name with `--ignored`.
+    #[test]
+    #[ignore = "searches 143 million nodes, see the doc comment"]
+    fn a_side_in_zugzwang_at_every_move_does_not_hide_the_mate() {
+        const FEN: &str = "8/8/p1p5/1p5p/1P5p/8/PPP2K1p/4R1rk w - - 0 1";
+        let mut e = engine(Board::from_fen(FEN).unwrap());
+        let result = completed(
+            e.iterative_deepening_search(SearchParameters::to_depth(16), |_, _, _, _| {}),
+        );
+        assert_eq!(format!("{}", result.best_move), "e1f1");
+        assert_eq!(result.checkmate_in(), Some(10));
+    }
+
+    #[test]
+    fn a_stopped_search_leaves_no_pass_open() {
+        // the count of open passes is lowered before an abort propagates,
+        // or the next search would refuse a side its first pass. A budget
+        // has to run out under a pass to show it: lowered after the abort
+        // instead, 7,000 nodes left white's pass open and 17,000 black's,
+        // and thirteen of these budgets left one
+        for budget in (1_000..60_000).step_by(1_000) {
+            let mut e = engine(Board::from_fen(SHARP_MIDDLEGAME).unwrap());
+            let options = SearchParameters::new(None, Limits::starting_now(None, Some(budget)));
+            e.iterative_deepening_search(options, |_, _, _, _| {});
+            assert_eq!(e.open_passes, [0, 0], "after {budget} nodes");
+        }
+    }
+
     #[test]
     fn a_side_holding_only_pawns_never_passes() {
         // the trebuchet again: in zugzwang a pass is better than every move

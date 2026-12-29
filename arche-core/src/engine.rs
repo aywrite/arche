@@ -536,7 +536,8 @@ macro_rules! search_config {
         /// table as with a large one. The default is what the engine plays with.
         ///
         /// A switch that rides on another is never asked with that one off, which
-        /// `a_rule_asked_only_under_another_has_no_site_with_that_one_off` holds.
+        /// `a_rule_asked_only_under_another_has_no_site_with_that_one_off` holds
+        /// (`one_pass_a_side_is_asked_only_under_the_pass` for that switch).
         /// The late move switches are described where they are decided, in
         /// `late_move.rs`.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -596,6 +597,11 @@ search_config! {
     /// margin over beta rather than being the flat two. Rides on
     /// `null_move`, and changes no node's eligibility to pass.
     adaptive_null_move: true,
+    /// Whether a side with a pass of its own open above a node is refused a
+    /// second: one null move a side on a line. Without it a side in zugzwang
+    /// move after move answers its pass by passing again in the pass's own
+    /// search. Rides on `null_move`.
+    one_null_move_a_side: true,
     /// Whether quiescence may skip a capture that leaves the standing eval
     /// a margin short of alpha with its piece counted as fully won.
     delta_margin: true,
@@ -938,6 +944,33 @@ mod switches {
         }
     }
 
+    /// `one_null_move_a_side` rides on `null_move` as the pairs above ride on
+    /// their outer switches. Read on the suite's two rook endings at the
+    /// bench's depth, since at depth six no side passes under its own pass.
+    #[test]
+    fn one_pass_a_side_is_asked_only_under_the_pass() {
+        let mut positions = crate::bench::positions();
+        positions.retain(|p| ["lucena", "philidor"].contains(&p.id.as_str()));
+        assert_eq!(positions.len(), 2);
+        let nodes = |config| {
+            crate::bench::run_suite(
+                &positions,
+                crate::bench::DEPTH,
+                crate::bench::TABLE_BYTES,
+                config,
+            )
+            .positions
+            .iter()
+            .map(|p| p.nodes)
+            .collect::<Vec<u64>>()
+        };
+        let one = |name| SearchConfig::without(name).expect(name);
+        let (outer, inner) = (one("null_move"), one("one_null_move_a_side"));
+        assert_ne!(nodes(inner.config()), nodes(SearchConfig::default()));
+        let pair = outer.and(inner).expect("a pair");
+        assert_eq!(nodes(pair.config()), nodes(outer.config()));
+    }
+
     /// The same switch twice is the single run under a pair's name, and a
     /// third switch is more than a pair.
     #[test]
@@ -1273,6 +1306,10 @@ pub struct AlphaBeta {
     transpositions: TranspositionTable,
     ghi: GhiCounters,
     selective_depth: u8,
+    /// How many passes each side has open on the line under way, by colour.
+    /// Raised and lowered around a pass's search, so it is zero between
+    /// searches.
+    open_passes: [u8; 2],
     // search state
     /// What the search call under way may spend. The deepening loop hands
     /// each iteration its own.
@@ -1398,6 +1435,7 @@ impl AlphaBeta {
             transpositions,
             ghi: GhiCounters::default(),
             selective_depth: 0,
+            open_passes: [0; 2],
             limits: Limits::unlimited(),
             next_check: 0,
             stop: None,
@@ -2291,8 +2329,16 @@ impl AlphaBeta {
         // position from a line neither side moved in. The eval gate below
         // does not hold it, since the net reads the two sides through
         // weights of their own and a pass's child can clear its own beta
-        // too. `can_null` holds it: that child is searched with it false
-        let pass = self.config.null_move && can_null && depth >= NULL_MOVE_MIN_DEPTH;
+        // too. `can_null` holds it: that child is searched with it false.
+        // And no second pass by a side under its own first. A side with a
+        // piece can be in zugzwang at every move of a line, and its pass
+        // then clears beta at any depth, because the pass's search lets it
+        // pass again at its next node and it never has to move
+        let us = self.board.active_color as usize;
+        let pass = self.config.null_move
+            && can_null
+            && depth >= NULL_MOVE_MIN_DEPTH
+            && !(self.config.one_null_move_a_side && self.open_passes[us] > 0);
         if (!margin && !pass)
             || in_check
             || !self.board.has_non_pawn_material()
@@ -2350,6 +2396,7 @@ impl AlphaBeta {
             // no prefetch: a pass copies the position and moves nothing, so
             // there is little of a make for the bucket to travel under
             self.board.make_null_move();
+            self.open_passes[us] += 1;
             let result = self.child_search(
                 -beta,
                 -beta + 1,
@@ -2358,6 +2405,7 @@ impl AlphaBeta {
                 root_bounds.child(ChildSearch::Pass),
             );
             // undo before an abort can propagate
+            self.open_passes[us] -= 1;
             self.board.undo_null_move();
             let value = -result?;
             if value.score >= beta
