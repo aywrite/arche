@@ -53,6 +53,11 @@ tested on both:
 RUSTFLAGS="-C target-cpu=x86-64" cargo test --workspace --release
 ```
 
+The net's leaf has a scalar form and an AVX2 one, and the processor picks as
+the engine runs. Each has a test that calls it by name. On an x86-64 machine
+without AVX2 the second fails rather than pass having run nothing, and
+`-- --skip the_avx2_leaf` leaves it out.
+
 The tactical and strategic suites are in none of these runs. They are marked ignored
 and asked for by name, locally as in ci, since `--ignored` alone also runs
 `regenerate_magics`, which prints replacement constants rather than checking
