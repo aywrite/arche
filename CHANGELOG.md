@@ -2,6 +2,34 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.4.13-rc.1] - 2026-12-29
+
+### Features
+
+- *(eval)* Add a small NNUE as a correction [bench 7644120] [elo +272 ±20 (1000 games, 30+0.3, vs v0.4.12)]
+- *(eval)* Replace the hand written terms with an NNUE over the tables [bench 6962461] [elo +18 ±11 (sprt [-5, 0] passed, 2000 games, 10+0.1, vs 3e0159f)]
+- *(eval)* Train the net for twice as many passes [bench 6632932] [elo +10 ±7 (sprt [0, 10] passed, 3500 games, 10+0.1, vs 7e44eb5)]
+- *(eval)* Train the net on twice the positions [bench 6469276] [elo +48 ±20 (sprt [0, 10] passed, 500 games, 10+0.1, vs 4627ece)]
+
+### Bug Fixes
+
+- *(eval)* Score the bishop and knight mate without the net [bench 6469276] [elo +2 ±9 (sprt [-10, 0] passed, 1000 games, 10+0.1, vs c3b4bd6)]
+
+### Performance
+
+- *(eval)* Read the NNUE's leaf with AVX2 where the processor has it [bench 7644120] [speed +5.8% (bench nps, 95% interval +2.9% to +12.1%, 15 interleaved rounds over shuffled layouts vs 2e9bc1a)]
+
+### Refactor
+
+- *(board)* Remove the pawn key [bench 6962461]
+
+### Development
+
+- *(release)* Add Black Marlin, Combusken, Xiphos, Ethereal and akimbo as gauntlet opponents
+- *(release)* Move the blitz and 40/15 gauntlets up to bracket 3280 and 3250
+- *(search)* Judge a warm search's move by the config that chose it
+- *(docs)* Correct the stale comments and docs left by the net
+
 ## [0.4.12] - 2026-12-24
 
 ### Features
