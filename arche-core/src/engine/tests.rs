@@ -38,6 +38,23 @@ mod search {
         }
     }
 
+    /// One child of the engine's position, asked as the move loop asks it.
+    pub(super) fn child(
+        e: &mut AlphaBeta,
+        m: &Play,
+        alpha: Score,
+        beta: Score,
+        depth: u8,
+        decision: &Decision,
+        root_bounds: RootBounds,
+    ) -> Value {
+        match e.search_child(m, alpha, beta, depth, decision, root_bounds) {
+            Ok(Some(value)) => value,
+            Ok(None) => panic!("{m} is not legal here"),
+            Err(_) => panic!("an unlimited search aborted"),
+        }
+    }
+
     /// The default table is 256MB, and one per test dominated the suite's
     /// memory and run time.
     const TABLE_BYTES: usize = 16 * 1024 * 1024;
@@ -561,79 +578,6 @@ mod search {
     }
 
     #[test]
-    fn the_loop_asks_a_child_as_windowed_does() {
-        // `search_child` asks a move's first search itself and the rest of
-        // principal variation search from `windowed_rest`, which carries
-        // the taints as `windowed` did. Both are asked the same children
-        // under the three decisions the loop makes (the first move, a later
-        // one, and a later one scouted a ply shallower), each on an engine
-        // of its own, and must return the same values and taints after
-        // counting the same nodes. The positions stand two or three plies
-        // short of the fifty move rule, so many scores carry a draw's taint.
-        let decisions = [Decision::First, Decision::UNREDUCED, later(1)];
-        let mut asked = 0;
-        let mut tainted = 0;
-        for position in crate::bench::positions()
-            .iter()
-            .chain(crate::bench::games().iter())
-        {
-            for counter in ["97", "98"] {
-                let mut fields: Vec<&str> = position.fen.split_whitespace().take(4).collect();
-                fields.extend([counter, "60"]);
-                let board = Board::from_fen(&fields.join(" ")).unwrap();
-                if board.in_check() {
-                    continue;
-                }
-                let mut direct = AlphaBeta::with_table_bytes(board.clone(), 64 * 1024);
-                let mut whole = AlphaBeta::with_table_bytes(board, 64 * 1024);
-                let moves = direct.board.generate_moves();
-                for m in moves.iter().take(4) {
-                    for decision in &decisions {
-                        for (alpha, beta) in [(-30, 30), (-1, 0), (0, 1), (40, 41)] {
-                            let Ok(answer) = direct.search_child(
-                                m,
-                                alpha,
-                                beta,
-                                3,
-                                decision,
-                                RootBounds::Neither,
-                            ) else {
-                                panic!("an unlimited search aborted");
-                            };
-                            // the loop records the move for the continuation
-                            // history before it makes it
-                            whole
-                                .ordering
-                                .played(&whole.board, m, whole.board.line_ply, 3);
-                            let expected = if whole.board.make_move(m) {
-                                let result =
-                                    whole.windowed(alpha, beta, 3, decision, RootBounds::Neither);
-                                whole.board.undo_move();
-                                let Ok(value) = result else {
-                                    panic!("an unlimited search aborted");
-                                };
-                                Some(value)
-                            } else {
-                                None
-                            };
-                            assert_eq!(
-                                answer.map(|v| (v.score, v.tainted)),
-                                expected.map(|v| (v.score, v.tainted)),
-                                "{} {m} {alpha} {beta}",
-                                position.id
-                            );
-                            assert_eq!(direct.nodes, whole.nodes);
-                            asked += 1;
-                            tainted += usize::from(answer.is_some_and(|v| v.tainted));
-                        }
-                    }
-                }
-            }
-        }
-        assert!(asked > 5000 && tainted > 500, "{asked} {tainted}");
-    }
-
-    #[test]
     fn a_re_search_answers_with_its_own_score_not_the_probes() {
         // The node count above says a re-search ran, not whose answer came
         // back. A ceiling planted one point inside the probe's window and
@@ -643,16 +587,15 @@ mod search {
         const FEN: &str = "8/8/8/8/8/8/2k4P/K7 w - - 0 1";
         let mut oracle = reference(Board::from_fen(FEN).unwrap());
         let m = play_named(&oracle.board, "h2h4");
-        assert!(oracle.board.make_move(&m));
-        let Ok(exact) = oracle.windowed(
+        let exact = child(
+            &mut oracle,
+            &m,
             Score::MIN + 2,
             Score::MAX,
             2,
             &Decision::First,
             RootBounds::Both,
-        ) else {
-            panic!("an unlimited search aborted");
-        };
+        );
 
         let alpha = exact.score - 50;
         let beta = exact.score + 50;
@@ -667,9 +610,8 @@ mod search {
             SEEDED_DEPTH,
             crate::transposition::NO_EVAL
         ));
-        let Ok(value) = e.windowed(alpha, beta, 2, &later(0), RootBounds::Neither) else {
-            panic!("an unlimited search aborted");
-        };
+        e.board.undo_move();
+        let value = child(&mut e, &m, alpha, beta, 2, &later(0), RootBounds::Neither);
         assert_eq!(value.score, exact.score);
     }
 
@@ -2646,19 +2588,26 @@ mod search {
     /// leaf is one quiescence node and the counts below are exact.
     const REDUCIBLE_CHILD: &str = "8/8/8/8/8/8/2k4P/K7 w - - 0 1";
 
-    /// An engine of the configuration given, stood on that child.
-    fn at_reducible_child(config: SearchConfig) -> AlphaBeta {
-        let mut e = AlphaBeta::with_config(
+    /// An engine of the configuration given, stood on the position above
+    /// that child, with the move that reaches it.
+    fn above_reducible_child(config: SearchConfig) -> (AlphaBeta, Play) {
+        let e = AlphaBeta::with_config(
             Board::from_fen(REDUCIBLE_CHILD).unwrap(),
             TABLE_BYTES,
             config,
         );
         let m = play_named(&e.board, "h2h3");
+        (e, m)
+    }
+
+    /// An engine of the configuration given, stood on that child.
+    fn at_reducible_child(config: SearchConfig) -> AlphaBeta {
+        let (mut e, m) = above_reducible_child(config);
         assert!(e.board.make_move(&m));
         e
     }
 
-    /// The scout on its own, as `windowed` asks it: what it costs and what
+    /// The scout on its own, as the loop asks it: what it costs and what
     /// it answers, from the parent's side.
     fn scout(e: &mut AlphaBeta, alpha: Score, depth: u8) -> (u64, Value) {
         let Ok(value) = e.alpha_beta(
@@ -2676,20 +2625,20 @@ mod search {
 
     #[test]
     fn a_late_quiet_is_scouted_a_ply_shallower_and_answered_by_a_scout_that_fails_low() {
-        // `windowed` driven at the child with the reduction asked for
+        // `search_child` asked for the move with the reduction named
         // directly. Alpha stands well above the move, so the scout fails
         // low and the call costs exactly the scout's nodes
         const DEPTH: u8 = 3;
-        let mut oracle = at_reducible_child(SearchConfig::reference());
-        let Ok(exact) = oracle.windowed(
+        let (mut oracle, m) = above_reducible_child(SearchConfig::reference());
+        let exact = child(
+            &mut oracle,
+            &m,
             Score::MIN + 2,
             Score::MAX,
             DEPTH,
             &Decision::First,
             RootBounds::Both,
-        ) else {
-            panic!("an unlimited search aborted");
-        };
+        );
         let alpha = exact.score + 500;
         assert!(!crate::engine::is_mate(alpha));
 
@@ -2697,24 +2646,29 @@ mod search {
         let (scout_nodes, scout_value) = scout(&mut alone, alpha, DEPTH);
         assert!(scout_value.score <= alpha, "the scout did not fail low");
 
-        let mut e = at_reducible_child(SearchConfig::reference());
-        let Ok(value) = e.windowed(
+        let (mut e, m) = above_reducible_child(SearchConfig::reference());
+        let value = child(
+            &mut e,
+            &m,
             alpha,
             alpha + 1,
             DEPTH,
             &later(LATE_MOVE_REDUCTION),
             RootBounds::Neither,
-        ) else {
-            panic!("an unlimited search aborted");
-        };
+        );
         assert_eq!(e.nodes, scout_nodes);
         assert_eq!(value, scout_value);
 
-        let mut probe = at_reducible_child(SearchConfig::reference());
-        let Ok(unreduced) = probe.windowed(alpha, alpha + 1, DEPTH, &later(0), RootBounds::Neither)
-        else {
-            panic!("an unlimited search aborted");
-        };
+        let (mut probe, m) = above_reducible_child(SearchConfig::reference());
+        let unreduced = child(
+            &mut probe,
+            &m,
+            alpha,
+            alpha + 1,
+            DEPTH,
+            &later(0),
+            RootBounds::Neither,
+        );
         assert!(unreduced.score <= alpha);
         assert!(
             probe.nodes > scout_nodes,
@@ -2731,16 +2685,16 @@ mod search {
         // table the scout left (the second engine), and answers the exact
         // score
         const DEPTH: u8 = 3;
-        let mut oracle = at_reducible_child(SearchConfig::reference());
-        let Ok(exact) = oracle.windowed(
+        let (mut oracle, m) = above_reducible_child(SearchConfig::reference());
+        let exact = child(
+            &mut oracle,
+            &m,
             Score::MIN + 2,
             Score::MAX,
             DEPTH,
             &Decision::First,
             RootBounds::Both,
-        ) else {
-            panic!("an unlimited search aborted");
-        };
+        );
         let alpha = exact.score - 500;
         let beta = exact.score + 50;
         assert!(!crate::engine::is_mate(alpha) && !crate::engine::is_mate(beta));
@@ -2749,28 +2703,34 @@ mod search {
         let (scout_nodes, scout_value) = scout(&mut alone, alpha, DEPTH);
         assert!(scout_value.score > alpha, "the scout did not fail high");
 
-        let mut then_probed = at_reducible_child(SearchConfig::reference());
+        let (mut then_probed, m) = above_reducible_child(SearchConfig::reference());
+        assert!(then_probed.board.make_move(&m));
         scout(&mut then_probed, alpha, DEPTH);
-        let Ok(unreduced) =
-            then_probed.windowed(alpha, beta, DEPTH, &later(0), RootBounds::Neither)
-        else {
-            panic!("an unlimited search aborted");
-        };
+        then_probed.board.undo_move();
+        let unreduced = child(
+            &mut then_probed,
+            &m,
+            alpha,
+            beta,
+            DEPTH,
+            &later(0),
+            RootBounds::Neither,
+        );
         assert!(
             then_probed.nodes > scout_nodes,
             "nothing was searched after the scout"
         );
 
-        let mut e = at_reducible_child(SearchConfig::reference());
-        let Ok(value) = e.windowed(
+        let (mut e, m) = above_reducible_child(SearchConfig::reference());
+        let value = child(
+            &mut e,
+            &m,
             alpha,
             beta,
             DEPTH,
             &later(LATE_MOVE_REDUCTION),
             RootBounds::Neither,
-        ) else {
-            panic!("an unlimited search aborted");
-        };
+        );
         assert_eq!(e.nodes, then_probed.nodes);
         assert_eq!(value.score, unreduced.score);
         assert_eq!(value.score, exact.score);
@@ -2872,16 +2832,16 @@ mod search {
         // low, the call costs exactly its nodes, and the one ply scout
         // beside it is dearer
         const DEPTH: u8 = DEEP_REDUCTION_MIN_DEPTH;
-        let mut oracle = at_reducible_child(SearchConfig::reference());
-        let Ok(exact) = oracle.windowed(
+        let (mut oracle, m) = above_reducible_child(SearchConfig::reference());
+        let exact = child(
+            &mut oracle,
+            &m,
             Score::MIN + 2,
             Score::MAX,
             DEPTH,
             &Decision::First,
             RootBounds::Both,
-        ) else {
-            panic!("an unlimited search aborted");
-        };
+        );
         let alpha = exact.score + 500;
         assert!(!crate::engine::is_mate(alpha));
 
@@ -2900,29 +2860,29 @@ mod search {
         let scout_nodes = alone.nodes;
         assert!(scout_value.score <= alpha, "the scout did not fail low");
 
-        let mut e = at_reducible_child(SearchConfig::reference());
-        let Ok(value) = e.windowed(
+        let (mut e, m) = above_reducible_child(SearchConfig::reference());
+        let value = child(
+            &mut e,
+            &m,
             alpha,
             alpha + 1,
             DEPTH,
             &later(DEEP_REDUCTION),
             RootBounds::Neither,
-        ) else {
-            panic!("an unlimited search aborted");
-        };
+        );
         assert_eq!(e.nodes, scout_nodes);
         assert_eq!(value, scout_value);
 
-        let mut shallower = at_reducible_child(SearchConfig::reference());
-        let Ok(one_ply) = shallower.windowed(
+        let (mut shallower, m) = above_reducible_child(SearchConfig::reference());
+        let one_ply = child(
+            &mut shallower,
+            &m,
             alpha,
             alpha + 1,
             DEPTH,
             &later(LATE_MOVE_REDUCTION),
             RootBounds::Neither,
-        ) else {
-            panic!("an unlimited search aborted");
-        };
+        );
         assert!(one_ply.score <= alpha);
         assert!(
             shallower.nodes > scout_nodes,
@@ -4105,10 +4065,11 @@ mod cutoffs {
 }
 
 /// The reduction ledger seen from the search: off unless asked for, and a
-/// row reads the decision as the node made it. The staging at the parent
-/// and `windowed` at the child are driven directly, with the memories
+/// row reads the decision as the node made it. The staging and
+/// `search_child` are driven directly at the parent, with the memories
 /// taught by hand.
 mod reductions {
+    use super::search::child;
     use super::taught::{quiets, unmade_journey};
     use crate::board::fens::SHARP_MIDDLEGAME;
     use crate::census::Table;
@@ -4156,6 +4117,70 @@ mod reductions {
         }
     }
 
+    /// The loop asks an unstaged scout itself and hands a staged one to the
+    /// instruments' own body, so the scout and what follows it are asked in
+    /// two places. Both are asked the same quiet moves at the same windows,
+    /// one on an engine with a ledger armed and one on an engine without,
+    /// and must return the same values and taints after counting the same
+    /// nodes. The positions stand two or three plies short of the fifty
+    /// move rule, so many scores carry a draw's taint.
+    #[test]
+    fn a_staged_scout_answers_as_an_unstaged_one() {
+        let unstaged = Decision::Search {
+            reduction: 1,
+            staged: None,
+        };
+        let mut asked = 0;
+        let mut tainted = 0;
+        for position in crate::bench::positions()
+            .iter()
+            .chain(crate::bench::games().iter())
+        {
+            for counter in ["97", "98"] {
+                let mut fields: Vec<&str> = position.fen.split_whitespace().take(4).collect();
+                fields.extend([counter, "60"]);
+                let board = Board::from_fen(&fields.join(" ")).unwrap();
+                if board.in_check() {
+                    continue;
+                }
+                let mut plain = AlphaBeta::with_table_bytes(board.clone(), 64 * 1024);
+                let mut armed = AlphaBeta::with_table_bytes(board, 64 * 1024);
+                armed.arm(Sampler::<reduction::Event>::every(1));
+                let moves = plain.board.generate_moves();
+                // the ledger stages no capture's scout
+                for m in moves.iter().filter(|m| m.capture.is_none()).take(4) {
+                    for (alpha, beta) in [(-30, 30), (-1, 0), (0, 1), (40, 41)] {
+                        let staged = staged(&armed, m, 1, None);
+                        let answers = [
+                            plain.search_child(m, alpha, beta, 3, &unstaged, RootBounds::Neither),
+                            armed.search_child(
+                                m,
+                                alpha,
+                                beta,
+                                3,
+                                &staging(1, staged),
+                                RootBounds::Neither,
+                            ),
+                        ];
+                        let [Ok(plain_answer), Ok(armed_answer)] = answers else {
+                            panic!("an unlimited search aborted");
+                        };
+                        assert_eq!(
+                            armed_answer.map(|v| (v.score, v.tainted)),
+                            plain_answer.map(|v| (v.score, v.tainted)),
+                            "{} {m} {alpha} {beta}",
+                            position.id
+                        );
+                        assert_eq!(armed.nodes, plain.nodes);
+                        asked += 1;
+                        tainted += usize::from(plain_answer.is_some_and(|v| v.tainted));
+                    }
+                }
+            }
+        }
+        assert!(asked > 3000 && tainted > 500, "{asked} {tainted}");
+    }
+
     /// An engine nobody asked a ledger of holds none.
     #[test]
     fn an_engine_records_no_ledger_until_it_is_asked_to() {
@@ -4168,8 +4193,8 @@ mod reductions {
 
     /// A staged scout that fails low: the row carries the features the node
     /// knew, the fen of the position the move left, and the node's own eval
-    /// against its bounds. The board comes back exactly as the recorder
-    /// found it after stepping back for that eval.
+    /// against its bounds. The recorder steps back for that eval, and
+    /// the board is the parent's again once the move is taken back.
     #[test]
     fn a_row_reads_the_decision_as_the_node_made_it() {
         let mut e = engine(SHARP_MIDDLEGAME);
@@ -4182,16 +4207,25 @@ mod reductions {
         let moves = e.board.generate_moves();
         let parent_eval = i32::from(crate::eval::eval(&e.board));
         let staged = staged(&e, &killer, 5, Some(0));
+        let parent_fen = e.board.to_fen();
+        let parent_key = e.board.key;
         assert!(e.board.make_move(&killer));
         let child_fen = e.board.to_fen();
-        let child_key = e.board.key;
+        e.board.undo_move();
+        let m = killer;
         let (alpha, beta): (Score, Score) = (5000, 5001);
-        let Ok(value) = e.windowed(alpha, beta, 3, &staging(1, staged), RootBounds::Neither) else {
-            panic!("an unlimited search aborted");
-        };
+        let value = child(
+            &mut e,
+            &m,
+            alpha,
+            beta,
+            3,
+            &staging(1, staged),
+            RootBounds::Neither,
+        );
         assert!(value.score <= alpha, "the scout did not fail low");
-        assert_eq!(e.board.to_fen(), child_fen);
-        assert_eq!(e.board.key, child_key);
+        assert_eq!(e.board.to_fen(), parent_fen);
+        assert_eq!(e.board.key, parent_key);
         let sampled = e
             .disarm::<reduction::Event>()
             .expect("a ledger was installed")
@@ -4245,11 +4279,16 @@ mod reductions {
         let mut e = deciding(SHARP_MIDDLEGAME, forced::Kind::TrustedScout, 3);
         let (m, _) = quiets(&e);
         let staged = staged(&e, &m, 5, None);
-        assert!(e.board.make_move(&m));
         let (alpha, beta): (Score, Score) = (5000, 5001);
-        let Ok(scout) = e.windowed(alpha, beta, 3, &staging(1, staged), RootBounds::Neither) else {
-            panic!("an unlimited search aborted");
-        };
+        let scout = child(
+            &mut e,
+            &m,
+            alpha,
+            beta,
+            3,
+            &staging(1, staged),
+            RootBounds::Neither,
+        );
         assert!(scout.score < alpha, "the scout did not fail low");
         assert_eq!(the_gap(&mut e), i32::from(alpha) - i32::from(scout.score));
 
@@ -4376,17 +4415,22 @@ mod reductions {
         );
     }
 
-    /// The reduction column reads what `windowed` was handed.
+    /// The reduction column reads the reduction the scout was asked at.
     #[test]
     fn the_row_carries_the_reduction_the_scout_ran_at() {
         let mut e = engine(SHARP_MIDDLEGAME);
         let (m, _) = quiets(&e);
         let staged = staged(&e, &m, 6, None);
-        assert!(e.board.make_move(&m));
         let (alpha, beta): (Score, Score) = (5000, 5001);
-        let Ok(value) = e.windowed(alpha, beta, 4, &staging(2, staged), RootBounds::Neither) else {
-            panic!("an unlimited search aborted");
-        };
+        let value = child(
+            &mut e,
+            &m,
+            alpha,
+            beta,
+            4,
+            &staging(2, staged),
+            RootBounds::Neither,
+        );
         assert!(value.score <= alpha, "the scout did not fail low");
         let sampled = e
             .disarm::<reduction::Event>()
@@ -4408,14 +4452,21 @@ mod reductions {
         let mut e = engine(SHARP_MIDDLEGAME);
         let (m, _) = quiets(&e);
         let staged = staged(&e, &m, 4, None);
-        assert!(e.board.make_move(&m));
         // the tree under the scout records skip rows of its own, so the
         // staged row is picked out by the position it left
+        assert!(e.board.make_move(&m));
         let left = e.board.to_fen();
+        e.board.undo_move();
         let (alpha, beta): (Score, Score) = (-5000, -4999);
-        let Ok(_) = e.windowed(alpha, beta, 3, &staging(1, staged), RootBounds::Neither) else {
-            panic!("an unlimited search aborted");
-        };
+        child(
+            &mut e,
+            &m,
+            alpha,
+            beta,
+            3,
+            &staging(1, staged),
+            RootBounds::Neither,
+        );
         let sampled = e
             .disarm::<reduction::Event>()
             .expect("a ledger was installed")
