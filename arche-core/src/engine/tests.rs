@@ -625,7 +625,7 @@ mod search {
         for scout in [Value::clean(0), Value::tainted(0)] {
             // the lowest alpha there is, which the probe beats
             let (alpha, beta) = (Score::MIN + 2, Score::MAX);
-            let Ok(value) = e.windowed_rest(scout, alpha, beta, 3, 1, RootBounds::Neither) else {
+            let Ok(value) = e.probe_and_proof(scout, alpha, beta, 3, 1, RootBounds::Neither) else {
                 panic!("an unlimited search aborted");
             };
             assert_eq!(value.tainted, scout.tainted);

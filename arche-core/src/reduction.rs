@@ -7,7 +7,7 @@
 //! The late move reduction asks a late quiet a zero width question some
 //! plies shallower, and a scout that fails low answers for the move at the
 //! node's full depth. One event is taken per sampled reduced scout, in
-//! `windowed` where its answer comes back. The features on a row are the
+//! `staged_scout` where its answer comes back. The features on a row are the
 //! ones the decision could read cheaply, which is what a reduction policy
 //! would be fit on.
 //!
@@ -80,7 +80,7 @@ impl Scout {
     }
 }
 
-/// The move loop's half of an event, handed to `windowed`, which finishes
+/// The move loop's half of an event, handed to `staged_scout`, which finishes
 /// it when the scout answers. The features are read when the move is
 /// staged, before the scout can teach the history.
 #[derive(Clone, Copy, Debug)]

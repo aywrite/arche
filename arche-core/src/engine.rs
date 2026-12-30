@@ -1556,7 +1556,7 @@ impl AlphaBeta {
     #[inline(never)]
     fn forced_scout(
         &mut self,
-        staged: Option<&reduction::Staged>,
+        staged: &reduction::Staged,
         depth: u8,
         alpha: Score,
         beta: Score,
@@ -1574,9 +1574,6 @@ impl AlphaBeta {
         if arm.inverts(address) {
             return true;
         }
-        let Some(staged) = staged else {
-            return false;
-        };
         arm.offer(address, |root, at| {
             board.undo_move();
             let eval = i64::from(crate::eval::eval(board));
@@ -2405,9 +2402,24 @@ impl AlphaBeta {
     /// ledger's staging, which travels as a parameter rather than as a
     /// field of the engine. A skipped move never reaches here.
     ///
-    /// The first search `windowed` would ask is asked here, and the rest of
-    /// the sequence (`windowed_rest`) only where it rose above alpha. A
-    /// child at depth zero out of check goes straight to `leaf`.
+    /// Principal variation search is the sequence asked of the made move.
+    /// The node's first move is searched with the window as it stands. Every
+    /// later move is probed with a zero width search first, which can only
+    /// say whether it beats alpha; one that does, at a node whose window is
+    /// wider than the zero one, is searched again with the full window. A
+    /// zero width node never asks twice.
+    ///
+    /// A reduced move is scouted before any of that: the same zero width
+    /// search, `reduction` plies shallower. A scout that fails low answers
+    /// for the move, which is the late move reduction's guess; one that
+    /// fails high goes on to the probe and the proof as an unreduced move
+    /// does.
+    ///
+    /// The first search of the sequence is asked here, and the rest
+    /// (`probe_and_proof`) only where it rose above alpha. A scout the
+    /// instruments staged is asked by `staged_scout`, which then asks
+    /// `probe_and_proof` itself. A child at depth zero out of check goes
+    /// straight to `leaf`.
     #[inline(always)]
     fn search_child(
         &mut self,
@@ -2433,10 +2445,8 @@ impl AlphaBeta {
         if !self.board.make_move(m) {
             return Ok(None);
         }
-        // the first search `windowed` would ask, asked here. At a zero
-        // window with no reduction it is the only one, and the rest of the
-        // sequence runs only where it rose above alpha. The instruments'
-        // scouts keep the whole sequence in `windowed`
+        // the first search of the sequence. At a zero window with no
+        // reduction it is the only one
         let result = match decision {
             Decision::First => self
                 .child_search(
@@ -2472,7 +2482,7 @@ impl AlphaBeta {
                     Ok(value) => {
                         let value = -value;
                         if value.score > alpha && (reduction > 0 || alpha + 1 < beta) {
-                            self.windowed_rest(value, alpha, beta, depth, reduction, root_bounds)
+                            self.probe_and_proof(value, alpha, beta, depth, reduction, root_bounds)
                         } else {
                             Ok(value)
                         }
@@ -2480,18 +2490,20 @@ impl AlphaBeta {
                     Err(aborted) => Err(aborted),
                 }
             }
-            _ => self.windowed(alpha, beta, depth, decision, root_bounds),
+            _ => self.staged_scout(alpha, beta, depth, decision, root_bounds),
         };
         self.board.undo_move();
         Ok(Some(result?))
     }
 
-    /// What `windowed` asks after its first search rose above alpha at a
-    /// later move: after a scout, the probe at full depth and then the
-    /// proof; after a probe, the proof.
+    /// What a later move asks after its first search: after a scout, the
+    /// probe at full depth and then the proof; after a probe, which is what
+    /// an unreduced move's first search was, the proof alone. The first
+    /// search rose above alpha, or was a scout's fail low that the forced
+    /// decision instrument inverted. Only its taint is read.
     #[cold]
     #[inline(never)]
-    fn windowed_rest(
+    fn probe_and_proof(
         &mut self,
         first: Value,
         alpha: Score,
@@ -2510,6 +2522,8 @@ impl AlphaBeta {
                 root_bounds.child(ChildSearch::Probe),
                 None,
             )?;
+            // `alpha + 1 >= beta` is the zero window, spelt without the
+            // subtraction: `beta - alpha` overflows a Score at the full window
             if probe.score <= alpha || alpha + 1 >= beta {
                 return Ok(Value::with_taint(
                     probe.score,
@@ -2554,26 +2568,19 @@ impl AlphaBeta {
         }
     }
 
-    /// Principal variation search: the recursion behind one made move. The
-    /// node's first move is searched with the window as it stands. Every
-    /// later move is probed with a zero width search first, which can only
-    /// say whether it beats alpha; one that does, at a node whose window is
-    /// wider than the zero one, is searched again with the full window. A
-    /// zero width node never asks twice.
+    /// The scout of a move the instruments staged (`stage_scout`). It is
+    /// the loop's own scout, told to the ledger and then offered to the
+    /// forced decision instrument, which may invert a fail low the search
+    /// would have trusted. A scout that fails high, or one inverted, goes
+    /// on to `probe_and_proof`, and what is asked there carries the scout's
+    /// taint.
     ///
-    /// A reduced move is scouted before any of that: the same zero width
-    /// search, `reduction` plies shallower. A scout that fails low answers
-    /// for the move, which is the late move reduction's guess; one that
-    /// fails high goes on to the probe and the proof as an unreduced move
-    /// does.
-    ///
-    /// A body of its own rather than `search_child`'s so that an abort from
-    /// any pass runs through the one undo there. `search_child` asks the
-    /// first search of this sequence itself and `windowed_rest` the rest,
-    /// so this whole body runs only for a move the instruments staged a
-    /// scout for.
+    /// A body of its own rather than `search_child`'s, so the search's own
+    /// path carries none of it. The decision comes whole and is taken apart
+    /// here for the same reason: an arm for it in `search_child` cost the
+    /// bench 5.5 million instructions.
     #[inline(never)]
-    fn windowed(
+    fn staged_scout(
         &mut self,
         alpha: Score,
         beta: Score,
@@ -2581,80 +2588,42 @@ impl AlphaBeta {
         decision: &Decision,
         root_bounds: RootBounds,
     ) -> Result<Value, Aborted> {
-        let (reduction, staged) = match decision {
-            Decision::First => {
-                return Ok(-self.alpha_beta(
-                    -beta,
-                    -alpha,
-                    depth - 1,
-                    true,
-                    root_bounds.child(ChildSearch::FirstMove),
-                    None,
-                )?);
-            }
-            Decision::Search { reduction, staged } => (*reduction, staged.as_ref()),
-            Decision::Skip => unreachable!("a skipped move is never searched"),
+        let Decision::Search {
+            reduction,
+            staged: Some(staged),
+        } = decision
+        else {
+            unreachable!("the loop hands over a staged scout alone");
         };
-        let mut tainted = false;
-        if reduction > 0 {
-            // `late_move::amount` clamps the reduction to `depth - 2`
-            debug_assert!(depth > reduction + 1, "the scout would be quiescence");
-            let entered_at = self.nodes;
-            let scout = -self.alpha_beta(
-                -alpha - 1,
-                -alpha,
-                depth - 1 - reduction,
-                true,
-                root_bounds.child(ChildSearch::Scout),
-                None,
-            )?;
-            if let Some(staged) = staged {
-                self.ledger_event(
-                    *staged,
-                    depth,
-                    reduction,
-                    alpha,
-                    beta,
-                    scout.score,
-                    entered_at,
-                );
-            }
-            if scout.score <= alpha
-                && !(self.forced.is_some()
-                    && self.forced_scout(staged, depth, alpha, beta, scout.score))
-            {
-                return Ok(scout);
-            }
-            // the scout's fail high asked for the searches below, so they
-            // carry its taint, as does a trusted fail low the forced
-            // decision instrument inverted
-            tainted = scout.tainted;
-        }
-        let probe = -self.alpha_beta(
+        let reduction = *reduction;
+        debug_assert!(reduction > 0, "a staged scout is a reduced one");
+        // `late_move::amount` clamps the reduction to `depth - 2`
+        debug_assert!(depth > reduction + 1, "the scout would be quiescence");
+        let entered_at = self.nodes;
+        let scout = -self.alpha_beta(
             -alpha - 1,
             -alpha,
-            depth - 1,
+            depth - 1 - reduction,
             true,
-            root_bounds.child(ChildSearch::Probe),
+            root_bounds.child(ChildSearch::Scout),
             None,
         )?;
-        // `alpha + 1 >= beta` is the zero window, spelt without the
-        // subtraction: `beta - alpha` overflows a Score at the full window
-        if probe.score <= alpha || alpha + 1 >= beta {
-            return Ok(Value::with_taint(probe.score, probe.tainted || tainted));
+        self.ledger_event(
+            *staged,
+            depth,
+            reduction,
+            alpha,
+            beta,
+            scout.score,
+            entered_at,
+        );
+        if scout.score <= alpha
+            && !(self.forced.is_some()
+                && self.forced_scout(staged, depth, alpha, beta, scout.score))
+        {
+            return Ok(scout);
         }
-        let proof = -self.alpha_beta(
-            -beta,
-            -alpha,
-            depth - 1,
-            true,
-            root_bounds.child(ChildSearch::Proof),
-            None,
-        )?;
-        Ok(Value::with_taint(
-            proof.score,
-            proof.tainted || probe.tainted || tainted,
-        ))
+        self.probe_and_proof(scout, alpha, beta, depth, reduction, root_bounds)
     }
 
     /// A fail high at a full width node: the move that proved it goes to
