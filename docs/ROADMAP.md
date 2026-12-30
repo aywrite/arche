@@ -66,10 +66,11 @@ worth doing.
   whose king or rook is not standing on its square is dropped, and so is a square that is not
   on the rank a double push crosses, is occupied, has no pawn placed to take there, or has no
   enemy pawn behind it
-- nothing validates the `unsafe` operations. `arche-core/Cargo.toml` lists them and
+- nothing validates the `unsafe` operations but the loads in the net's leaf. `arche-core/Cargo.toml` lists them and
   denies `unsafe_op_in_unsafe_fn`, so every one of them sits in a block carrying a
   `SAFETY` note, and the `arche` crate forbids unsafe outright. That is the half a compiler
-  can check. The other half is Miri, which needs nightly. Each of the generator's six sites,
+  can check. The other half is Miri, which needs nightly, and a weekly workflow runs it
+  over the net's leaf alone. Each of the generator's six sites,
   and the static exchange gain array's `assume_init`, are ones where a slip is undefined
   behaviour rather than a wrong answer: the captures written through a cursor into the move
   list before `set_len`, and the quiet moves written unchecked into a buffer that holds only
@@ -85,8 +86,8 @@ worth doing.
   end of its lanes or weights. A slip in the
   `madvise` is a refused call or a huge page flag on memory the table does not own, not
   undefined behaviour, and a slip in the prefetch fetches the wrong line, since the
-  instruction faults on no address. The exposure is carried knowingly until a scheduled Miri
-  run reports on it
+  instruction faults on no address. The exposure is carried knowingly until the
+  scheduled Miri run covers the rest
 - a bench tree size measured before mate distance pruning cannot be read against one
   measured after it. `bratko kopec 1` and `wac 4` are both forced mates, proved at depth
   five, and without the pruning every iteration after that proved them again over a tree

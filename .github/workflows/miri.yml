@@ -1,0 +1,53 @@
+name: Miri
+
+# Runs the tests of the net's leaf under Miri, which reports undefined
+# behaviour the processor lets pass. The rest of the engine's unsafe is not
+# covered; docs/ROADMAP.md lists it.
+#
+# Its own workflow because of the schedule: it takes minutes and the unsafe
+# changes rarely, so a pull request runs it only when it changes this file.
+# Nightly is used here and nowhere else.
+
+on:
+  pull_request:
+    branches: [ "master" ]
+    paths: [ ".github/workflows/miri.yml" ]
+  schedule:
+    # Monday morning UTC, after the supply chain run
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  net:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Miri answers for the processor from the build's flags, so AVX2 has to
+      # be in them or the AVX2 leaf's test fails
+      RUSTFLAGS: -C target-cpu=x86-64-v3
+      # isolation refuses proptest's file of past failures and hides
+      # PROPTEST_CASES from it
+      MIRIFLAGS: -Zmiri-disable-isolation
+      PROPTEST_CASES: 4
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: Install Miri
+      run: rustup toolchain install nightly --profile minimal --component miri,rust-src
+    # the grep is for the reason the tactics job in rust.yml gives: a filter
+    # that matches nothing passes. Naming bash turns pipefail on, since Miri
+    # can report a leak after the tests have passed, and without -q grep reads
+    # to the end rather than closing the pipe on tee
+    - name: Run the net's leaf under Miri
+      shell: bash
+      run: |
+        cargo +nightly miri test --locked -p arche-core --lib -- leaf_forms | tee /dev/stderr | grep -F "test result: ok. 2 passed" > /dev/null

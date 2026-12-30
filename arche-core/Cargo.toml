@@ -23,8 +23,8 @@ bench = false #https://bheisler.github.io/criterion.rs/book/faq.html#cargo-bench
 # nothing checks mechanically that the argument keeps holding. This lint is
 # the half a compiler can check: without it the body of an `unsafe fn` is
 # unsafe throughout, so a new unsafe operation inside one needs no block
-# and gets no note. Miri is the other half and needs nightly, which this
-# repository does not otherwise use; docs/ROADMAP.md carries it.
+# and gets no note. Miri is the other half. A weekly workflow runs it over
+# the net's leaf alone; docs/ROADMAP.md carries the rest.
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 
