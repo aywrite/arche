@@ -435,8 +435,10 @@ mod leaf_forms {
     /// out or read against another's weight shows, and for each row the
     /// lanes that carry the sum furthest either way.
     fn check_the_edges(form: fn(&Net, Color, usize) -> i32) {
+        // Miri takes seconds a net, and reads the same memory for each lane
+        let lanes_alone = if cfg!(miri) { 1 } else { WIDTH };
         for half in 0..2 {
-            for lane in 0..WIDTH {
+            for lane in 0..lanes_alone {
                 for edge in EDGES {
                     let mut lanes = [[0; WIDTH]; 2];
                     lanes[half][lane] = edge;
