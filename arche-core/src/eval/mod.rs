@@ -2,8 +2,9 @@
 // Copyright (C) 2022-2026 Andrew Wright
 
 //! The evaluation: what a position scores, and every number that opinion is
-//! built from. The board hosts an [`Accumulator`] and tells it about each
-//! piece placed, removed and moved; the search asks [`eval`] for the score.
+//! built from. The board hosts an [`Accumulator`] and the net's lanes
+//! ([`Net`]) and tells them about each piece placed, removed and moved; the
+//! search asks [`eval`] for the score.
 //!
 //! The score is material, the piece square tables tapered between a
 //! middlegame and an endgame half, and the answer of a small neural net
@@ -12,6 +13,7 @@
 
 mod bishop_knight;
 mod net;
+pub(crate) use net::Net;
 
 use crate::bitboard::squares;
 #[cfg(test)]
@@ -119,7 +121,7 @@ pub(crate) fn eval(board: &Position) -> Score {
 #[inline(always)]
 fn fitted(board: &Position) -> Score {
     let pieces = board.occupied().count_ones();
-    let net = board.eval.net.score(board.active_color, pieces) as Score;
+    let net = board.net.score(board.active_color, pieces) as Score;
     // wraps for a fen of more pieces than a game can have, as `score` does
     board.eval.score(board.active_color).wrapping_add(net)
 }
@@ -151,9 +153,9 @@ pub(crate) fn is_bishop_and_knight_mate(board: &Position) -> bool {
     bishop_knight::fold(board).is_some()
 }
 
-/// The evaluation's incremental state, hosted by the board. The board's make
-/// tells it about every piece placed, removed and relocated, and its unmake
-/// copies back the state saved before the move.
+/// The evaluation's incremental state apart from the net's lanes, hosted by
+/// the board. The board's make tells it about every piece placed, removed
+/// and relocated, and its unmake steps back to the parent's.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub(crate) struct Accumulator {
     /// White's material less black's, the one way the score reads it.
@@ -166,8 +168,6 @@ pub(crate) struct Accumulator {
     /// four popcounts there measured dearer than one add per piece touched
     /// here.
     phase: i32,
-    /// The net's hidden layer.
-    net: net::Net,
 }
 
 impl Accumulator {
@@ -183,7 +183,6 @@ impl Accumulator {
         material: 0,
         psqt: 0,
         phase: 0,
-        net: net::Net::EMPTY,
     };
 
     /// Count a piece on to or off of a square, from its row. The row's pair
@@ -200,7 +199,6 @@ impl Accumulator {
             self.phase -= phase;
             self.material -= row.material;
         }
-        self.net.count::<SET>(row);
     }
 
     /// A piece moving between two squares, from the two squares' rows:
@@ -211,7 +209,6 @@ impl Accumulator {
     #[inline(always)]
     pub(crate) fn relocate(&mut self, left: &Row, arrived: &Row) {
         self.psqt += arrived.psqt - left.psqt;
-        self.net.relocate(left, arrived);
     }
 
     /// The accumulator the position deserves, computed from the board, for
@@ -227,7 +224,6 @@ impl Accumulator {
             recomputed.material += sign * MATERIAL[piece as usize] as i32;
             recomputed.phase += PHASE_WEIGHTS[piece as usize];
         }
-        recomputed.net = net::Net::of(pieces_of(board));
         recomputed
     }
 
@@ -261,6 +257,12 @@ impl Accumulator {
             Color::Black => -eval,
         }
     }
+}
+
+/// The net's lanes the position deserves, read from the weights file, for
+/// `Position::debug_assert_state_in_step` beside `Accumulator::recomputed`.
+pub(crate) fn recomputed_net(board: &Position) -> Net {
+    Net::of(pieces_of(board))
 }
 
 /// Every piece on the board as the square, the piece and its colour.
@@ -578,20 +580,20 @@ mod evaluate {
         fens.extend(bench::positions().into_iter().map(|p| p.fen));
         for fen in fens {
             let mut board = Board::from_fen(&fen).unwrap();
-            let root = board.eval;
+            let root = (board.eval, board.net);
             for play in &board.generate_moves() {
                 if !board.make_move(play) {
                     continue;
                 }
-                let after = board.eval;
+                let after = (board.eval, board.net);
                 for reply in &board.generate_moves() {
                     if board.make_move(reply) {
                         board.undo_move();
-                        assert_eq!(board.eval, after, "{} then {}", fen, play);
+                        assert_eq!((board.eval, board.net), after, "{} then {}", fen, play);
                     }
                 }
                 board.undo_move();
-                assert_eq!(board.eval, root, "{} then {}", fen, play);
+                assert_eq!((board.eval, board.net), root, "{} then {}", fen, play);
             }
         }
     }

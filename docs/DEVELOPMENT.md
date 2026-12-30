@@ -65,14 +65,18 @@ the engine runs. Each has a test that calls it by name. On an x86-64 machine
 without AVX2 the second fails rather than pass having run nothing, and
 `-- --skip the_avx2_leaf` leaves it out.
 
-The Miri workflow runs the two under Miri once a week, which reports undefined
-behaviour the processor lets pass, such as an aligned load of lanes that are
-not aligned. It takes minutes, and locally it wants nightly:
+The Miri workflow runs the leaf's two under Miri once a week, which reports
+undefined behaviour the processor lets pass, such as an aligned load of lanes
+that are not aligned. It runs one test of the board beside them, a detached
+board's make, which takes a slot of the position stack as a position and so
+needs it written first; no other run can tell whether it was. It takes
+minutes, and locally it wants nightly:
 
 ```
 rustup toolchain install nightly --profile minimal --component miri,rust-src
 RUSTFLAGS="-C target-cpu=x86-64-v3" MIRIFLAGS=-Zmiri-disable-isolation \
-  PROPTEST_CASES=4 cargo +nightly miri test -p arche-core --lib -- leaf_forms
+  PROPTEST_CASES=4 cargo +nightly miri test -p arche-core --lib -- leaf_forms \
+  a_detached_board_leaves
 ```
 
 The tactical and strategic suites are in none of these runs. They are marked ignored
