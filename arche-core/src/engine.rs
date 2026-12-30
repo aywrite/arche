@@ -18,7 +18,9 @@ use crate::residual::{Sample, Shortcut};
 use crate::transposition::{
     DEFAULT_TABLE_BYTES, Floor, Found, NO_EVAL, Probe, SignatureCounters, TranspositionTable,
 };
-use crate::value::{MateDistanceWindow, Taint, Value, is_mate, mate_distance_window};
+use crate::value::{
+    CHECKMATE_THRESHOLD, MateDistanceWindow, Taint, Value, is_mate, mate_distance_window,
+};
 use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
@@ -96,8 +98,9 @@ const ASPIRATION_WIDTH: Score = 15;
 const ASPIRATION_MIN_DEPTH: u8 = 5;
 // How many times one side of the window may fail before that side opens to
 // the edge. The width doubles each time, so the sides tried are the width,
-// twice it, four times it, and then the edge.
-const ASPIRATION_FAILURES: u8 = 3;
+// twice it, four times it, the last score that is not a mate, and then the
+// edge.
+const ASPIRATION_FAILURES: u8 = 4;
 // The shallowest node that asks whether its table move is singular. The
 // excluded search at `(depth - 1) / 2` is depth three here, the shallowest
 // at which it is a search rather than a capture tree. The conventional
@@ -1181,8 +1184,13 @@ impl Aspiration {
     }
 
     /// How far under the centre the alpha side stands after `failures`
-    /// failures: the width doubled once per failure, and the edge once the
-    /// doublings are spent.
+    /// failures: the width doubled once per failure, then the last score
+    /// that is not a mate, then the edge.
+    ///
+    /// The step before the edge keeps mate scores out of the window. Once a
+    /// line inside it finds a mate, the zero windows after it are asked at
+    /// that score, where the search prunes and reduces least, and one
+    /// iteration can cost millions of nodes.
     ///
     /// No clamp against the edge: a centre the mate gate let through is
     /// under thirty thousand and the doublings reach four times the width.
@@ -1192,6 +1200,9 @@ impl Aspiration {
         if failures >= ASPIRATION_FAILURES {
             return Self::FULL_ALPHA;
         }
+        if failures == ASPIRATION_FAILURES - 1 {
+            return -CHECKMATE_THRESHOLD;
+        }
         centre.saturating_sub(Self::reach(failures))
     }
 
@@ -1199,6 +1210,9 @@ impl Aspiration {
     fn above(centre: Score, failures: u8) -> Score {
         if failures >= ASPIRATION_FAILURES {
             return Self::FULL_BETA;
+        }
+        if failures == ASPIRATION_FAILURES - 1 {
+            return CHECKMATE_THRESHOLD;
         }
         centre.saturating_add(Self::reach(failures))
     }
@@ -1211,7 +1225,10 @@ impl Aspiration {
 
 #[cfg(test)]
 mod aspiration {
-    use super::{ASPIRATION_MIN_DEPTH, ASPIRATION_WIDTH, Aspiration, Score, ScoreBound};
+    use super::{
+        ASPIRATION_MIN_DEPTH, ASPIRATION_WIDTH, Aspiration, CHECKMATE_THRESHOLD, Score, ScoreBound,
+        is_mate,
+    };
     use pretty_assertions::assert_eq;
 
     const W: Score = ASPIRATION_WIDTH;
@@ -1249,18 +1266,27 @@ mod aspiration {
     }
 
     #[test]
-    fn three_failures_open_that_side_to_the_edge() {
+    fn the_third_failure_stops_short_of_a_mate_and_the_fourth_opens_the_side() {
         let mut window = Aspiration::open(Some(30), AT);
         for _ in 0..3 {
             window = window.widen(ScoreBound::Upper);
         }
-        assert_eq!(window.alpha, Aspiration::FULL_ALPHA);
+        assert_eq!(window.alpha, -CHECKMATE_THRESHOLD);
+        assert!(!is_mate(window.alpha) && is_mate(window.alpha - 1));
         // a fail low says nothing about beta
         assert_eq!(window.beta, 30 + W);
+        window = window.widen(ScoreBound::Upper);
+        assert_eq!(
+            (window.alpha, window.beta),
+            (Aspiration::FULL_ALPHA, 30 + W)
+        );
 
         for _ in 0..3 {
             window = window.widen(ScoreBound::Lower);
         }
+        assert_eq!(window.beta, CHECKMATE_THRESHOLD);
+        assert!(!is_mate(window.beta) && is_mate(window.beta + 1));
+        window = window.widen(ScoreBound::Lower);
         // both sides spent is the full window
         assert_eq!((window.alpha, window.beta), (full().alpha, full().beta));
     }

@@ -835,7 +835,7 @@ mod tests {
                 ("bratko kopec 1", 11_178),
                 ("wac 4", 1_477),
                 ("rook and pawns", 249_214),
-                ("tarrasch", 103_074),
+                ("tarrasch", 103_071),
                 ("lucena", 156_353),
                 ("philidor", 275_126),
                 ("minor endgame", 104_209),
