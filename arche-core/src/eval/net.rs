@@ -66,15 +66,21 @@ const BIASES: [i16; WIDTH] = {
     out
 };
 
-/// By row, then the side to move's lanes and the other side's.
-static OUTPUTS: [[[i16; WIDTH]; 2]; ROWS] = {
+/// A static on a cache line, for weights the leaf loads 32 bytes at a time.
+#[repr(align(64))]
+struct Aligned<T>(T);
+
+/// By row, then the side to move's lanes and the other side's. Aligned
+/// because the compiler loads a 32 byte register in two halves from an
+/// address it cannot tell is on a 32 byte boundary.
+static OUTPUTS: Aligned<[[[i16; WIDTH]; 2]; ROWS]> = {
     let mut out = [[[0; WIDTH]; 2]; ROWS];
     let mut at = 0;
     while at < ROWS * 2 * WIDTH {
         out[at / (2 * WIDTH)][at / WIDTH % 2][at % WIDTH] = i16_at((FEATURES + 1) * WIDTH + at);
         at += 1;
     }
-    out
+    Aligned(out)
 };
 
 static OUTPUT_BIASES: [i32; ROWS] = {
@@ -113,7 +119,7 @@ const fn in_range() -> bool {
         let mut most = (OUTPUT_BIASES[row] as i64).abs();
         let mut at = 0;
         while at < 2 * WIDTH {
-            let weight = (OUTPUTS[row][at / WIDTH][at % WIDTH] as i64).abs();
+            let weight = (OUTPUTS.0[row][at / WIDTH][at % WIDTH] as i64).abs();
             if weight * INPUT_ONE > i16::MAX as i64 {
                 return false;
             }
@@ -242,7 +248,7 @@ impl Net {
         let ours = &self.0[side as usize];
         let theirs = &self.0[1 - side as usize];
         let mut total = OUTPUT_BIASES[row];
-        for (lanes, weights) in [ours, theirs].into_iter().zip(&OUTPUTS[row]) {
+        for (lanes, weights) in [ours, theirs].into_iter().zip(&OUTPUTS.0[row]) {
             for (&lane, &weight) in lanes.iter().zip(weights) {
                 let v = lane.clamp(0, INPUT_ONE as i16);
                 // sixteen bits hold `v × weight` (see `in_range`), which is
@@ -270,7 +276,7 @@ impl Net {
         unsafe {
             let (zero, one) = (_mm256_setzero_si256(), _mm256_set1_epi16(INPUT_ONE as i16));
             let mut total = zero;
-            for (lanes, weights) in [ours, theirs].into_iter().zip(&OUTPUTS[row]) {
+            for (lanes, weights) in [ours, theirs].into_iter().zip(&OUTPUTS.0[row]) {
                 for (lanes, weights) in lanes.chunks_exact(16).zip(weights.chunks_exact(16)) {
                     let lane = _mm256_loadu_si256(lanes.as_ptr().cast());
                     let weight = _mm256_loadu_si256(weights.as_ptr().cast());
@@ -312,7 +318,7 @@ mod answers {
         let row = row_for(board.occupied().count_ones());
         let mut total = i64::from(OUTPUT_BIASES[row]);
         for (half, seen_from) in [side, !side].into_iter().enumerate() {
-            for (lane, &weight) in OUTPUTS[row][half].iter().enumerate() {
+            for (lane, &weight) in OUTPUTS.0[row][half].iter().enumerate() {
                 let standing: i64 = pieces_of(board)
                     .map(|(square, piece, color)| feature(seen_from, square, piece, color))
                     .map(|feature| i64::from(input(feature, lane)))
@@ -419,7 +425,7 @@ mod leaf_forms {
             let halves = [&lanes[side as usize], &lanes[!side as usize]];
             for row in 0..ROWS {
                 let mut stated = i64::from(OUTPUT_BIASES[row]);
-                for (lanes, weights) in halves.into_iter().zip(&OUTPUTS[row]) {
+                for (lanes, weights) in halves.into_iter().zip(&OUTPUTS.0[row]) {
                     for (&lane, &weight) in lanes.iter().zip(weights) {
                         let v = i64::from(lane).clamp(0, INPUT_ONE);
                         stated += v * v * i64::from(weight);
@@ -446,7 +452,7 @@ mod leaf_forms {
                 }
             }
         }
-        for weights in &OUTPUTS {
+        for weights in &OUTPUTS.0 {
             for sign in [-1, 1] {
                 check(
                     form,
