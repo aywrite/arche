@@ -329,12 +329,9 @@ mod evaluate {
 
     /// A chess judgment asked of the net, in the bare pawn ending where the
     /// evaluation once had it wrong: a white pawn on d4 to d7 and the king on
-    /// b2, by how far the other king stands from the queening square. The net
-    /// has it wrong once, with that king in the far corner and the pawn a move
-    /// from queening, and the fall is pinned: a search of two plies queens.
+    /// b2, by how far the other king stands from the queening square.
     #[test]
     fn the_evaluation_orders_the_free_d_pawn_by_rank_as_the_king_goes_away() {
-        let mut falls = Vec::new();
         // f6, f5, h4, h3, h2 and h1: two to seven steps from d8
         for (distance, king) in [(2, 45u8), (3, 37), (4, 31), (5, 23), (6, 15), (7, 7)] {
             let scores = [4, 5, 6, 7].map(|rank| {
@@ -354,13 +351,11 @@ mod evaluate {
                 let fen = format!("{} b - - 0 1", rows.join("/"));
                 -eval(&Board::from_fen(&fen).unwrap())
             });
-            for (rank, pair) in (5..).zip(scores.windows(2)) {
-                if pair[1] < pair[0] {
-                    falls.push((distance, rank, pair[0] - pair[1]));
-                }
-            }
+            assert!(
+                scores.is_sorted(),
+                "the king {distance} steps from d8: {scores:?}"
+            );
         }
-        assert_eq!(falls, [(7, 7, 21)], "king steps, rank reached, fall");
     }
 
     /// The score is cast to a `Score`, which wraps, and anything over the mate

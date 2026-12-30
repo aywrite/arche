@@ -326,7 +326,7 @@ mod answers {
 
     /// Four queens against a bare king. The suites stay well inside the
     /// limit on what the net may add, and this reaches it.
-    const PAST_THE_LIMIT: &str = "4k3/8/8/8/8/8/8/QQQQK3 w - - 0 1";
+    const PAST_THE_LIMIT: &str = "7Q/1Q4Q1/8/k7/5K2/8/8/7Q b - - 0 1";
 
     #[test]
     fn the_leaf_answers_what_the_definition_does() {
