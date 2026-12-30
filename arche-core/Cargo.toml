@@ -14,8 +14,9 @@ bench = false #https://bheisler.github.io/criterion.rs/book/faq.html#cargo-bench
 
 # The unsafe here is the generator's writes into the move list before
 # `set_len` and into its unchecked quiet buffer, the static exchange gain
-# array's `assume_init`, the position stack's slot reads, its copy of one
-# slot into another and the detached board's one slot, the `madvise` that
+# array's `assume_init`, the position stack's slot reads, the two slots a
+# make borrows at once, its copy of one slot into another and the detached
+# board's one slot, the `madvise` that
 # asks for the transposition table's huge pages, the table's SSE load of a
 # bucket's key slices, its unchecked bucket reads and its prefetch, the
 # ordering's SSE blocks (the quiet keys, the pick and the rank), and the
@@ -24,7 +25,8 @@ bench = false #https://bheisler.github.io/criterion.rs/book/faq.html#cargo-bench
 # the half a compiler can check: without it the body of an `unsafe fn` is
 # unsafe throughout, so a new unsafe operation inside one needs no block
 # and gets no note. Miri is the other half. A weekly workflow runs it over
-# the net's leaf alone; docs/ROADMAP.md carries the rest.
+# the net's leaf and a detached board's make; docs/ROADMAP.md carries the
+# rest.
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 

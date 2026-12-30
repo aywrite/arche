@@ -151,7 +151,7 @@ mod tests {
                 let term = side.sign() * fold(&board).unwrap();
                 let expected = i32::from(board.eval.score(side)) + term;
                 assert_eq!(i32::from(eval(&board)), expected, "{fen}");
-                moved += u32::from(board.eval.net.score(side, 4) != 0);
+                moved += u32::from(board.net.score(side, 4) != 0);
             }
         }
         assert!(moved > 0, "the net says nothing here to leave out");

@@ -6,7 +6,7 @@ use super::misc::{
     CastlePermissions, Color, Coordinate, File, Piece, PromotePiece, coordinate_to_index, rank_of,
 };
 use super::play::Play;
-use crate::eval::{self, Accumulator};
+use crate::eval::{self, Accumulator, Net};
 use crate::magic::MAGIC;
 use crate::swap_table;
 use crate::zobrist::Zobrist;
@@ -200,6 +200,13 @@ const POSITION_LANES: usize = std::mem::size_of::<Position>() / 16;
 // the size is stated in the docs, and a board is a stack of these, so one that
 // grows is a thing to notice
 const _: () = assert!(std::mem::size_of::<Position>() == 448);
+// Where the net's lanes sit among the slot's 16 byte lanes. A make copies
+// the lanes either side of them and writes these itself.
+const NET_FIRST: usize = std::mem::offset_of!(Position, net) / 16;
+const NET_END: usize = NET_FIRST + std::mem::size_of::<Net>() / 16;
+// whole cache lines, so no load of the net's lanes crosses one
+const _: () = assert!(std::mem::offset_of!(Position, net) % 64 == 0);
+const _: () = assert!(std::mem::size_of::<Net>() % 64 == 0);
 const _: () = assert!(u8::MAX as usize == HISTORY_PLIES - 1);
 
 const A1: u8 = 0;
@@ -498,17 +505,17 @@ impl fmt::Display for Unplayable {
 /// One position, 448 bytes aligned to a cache line: what `Board` holds a
 /// slot of for each ply, and what the evaluation and the ordering read.
 ///
-/// `squares`, `king_squares`, `key`, `eval` and `checkers` restate the piece
-/// boards and are kept in step with them by every move made. `key` also folds
-/// in the side to move, the castle rights and the en passant square. In a
-/// debug build `debug_assert_state_in_step` recomputes the first four after
-/// every move made and taken back, and `make_move` checks `checkers` beside
-/// it.
+/// `squares`, `king_squares`, `key`, `eval`, `net` and `checkers` restate
+/// the piece boards and are kept in step with them by every move made. `key`
+/// also folds in the side to move, the castle rights and the en passant
+/// square. In a debug build `debug_assert_state_in_step` recomputes the first
+/// five after every move made and taken back, and `make_move` checks
+/// `checkers` beside it.
 #[derive(Debug, PartialEq, Clone, Copy, Eq)]
 #[repr(align(64))]
 pub struct Position {
     // Indexed by `Piece` rather than a field each: as fields, the pick in
-    // `move_accumulators` was a six way jump table the branch predictor
+    // `place_bare` was a six way jump table the branch predictor
     // missed a quarter of the time.
     pieces: [u64; 6],
 
@@ -522,8 +529,8 @@ pub struct Position {
 
     pub(crate) active_color: Color,
     // each side's king square, indexed by `Color`: set by `from_fen` and
-    // kept by `relocate_piece_index` through `relocate_bare`, the only thing
-    // that moves a king
+    // kept by `shift` through `relocate_bare`, the only thing that moves a
+    // king
     king_squares: [u8; 2],
     castle: CastlePermissions,
     en_passant: Option<Coordinate>,
@@ -541,6 +548,11 @@ pub struct Position {
     // the evaluation's incremental state. The eval module owns what it
     // means; the board only keeps it in step
     pub(crate) eval: Accumulator,
+    // the net's hidden layer, which the eval module owns as well. Apart from
+    // `eval` because a make copies that and does not copy this: it writes
+    // the child's lanes from the parent's and the rows of the move. Its
+    // alignment puts it on cache lines of its own
+    pub(crate) net: Net,
 
     pub(crate) key: u64,
 }
@@ -586,11 +598,18 @@ impl std::ops::DerefMut for Board {
 
 /// A board made by `Board::detached`: it holds its root's position and the
 /// keys before it, and the slots below the root were never written. It
-/// makes moves and cannot take one back, so nothing reads those slots.
+/// makes moves and cannot take one back, so nothing reads those slots. A
+/// slot above the root is written when a make steps onto it.
 pub(crate) struct Detached(Box<Board>);
 
 impl Detached {
     pub(crate) fn make_move(&mut self, play: &Play) -> bool {
+        // a make copies into its child's slot all but the net's lanes and
+        // then takes the slot as a position, so the slot has to have been
+        // written. Nothing has written it on a detached board, so the
+        // current position is written there whole first
+        let next = (self.0.ply + 1) % STACK_PLIES;
+        self.0.stack[next] = MaybeUninit::new(**self.0);
         self.0.make_move(play)
     }
 
@@ -1126,6 +1145,11 @@ impl Position {
             Accumulator::recomputed(self),
             "evaluation out of step"
         );
+        debug_assert_eq!(
+            self.net,
+            eval::recomputed_net(self),
+            "the net's lanes out of step"
+        );
         debug_assert_eq!(self.key, self.recompute_key(), "key out of step");
         debug_assert_eq!(
             self.squares,
@@ -1619,7 +1643,7 @@ impl Board {
                 .king_step_attacked(play.from, play.to, !self.slot(here).active_color)
         {
             debug_assert!(
-                !{ *self.slot(here) }.play_in_place::<false>(play),
+                !{ *self.slot(here) }.play_in_place::<false>(play, &self.slot(here).net),
                 "the king step test refused a legal {}",
                 play
             );
@@ -1627,8 +1651,9 @@ impl Board {
         }
         self.keys[history_index(self.ply)] = self.slot(here).key;
         let next = (self.ply + 1) % STACK_PLIES;
-        self.copy_slot(here, next);
-        if self.slot_mut(next).play_in_place::<MAINTAIN_CHECKERS>(play) {
+        self.copy_slot::<false>(here, next);
+        let (parent, child) = self.parent_and_child(here, next);
+        if child.play_in_place::<MAINTAIN_CHECKERS>(play, &parent.net) {
             self.ply += 1;
             self.line_ply += 1;
             true
@@ -1642,8 +1667,9 @@ impl Board {
         // SAFETY: every caller names the slot at the ply, or one a make has
         // just copied into. Both are written: a parse writes every slot, a
         // make writes the one it steps onto, and a detached board, which
-        // writes only the slot at its root, cannot take a move back
-        // (`Detached`), so its ply never falls below that slot
+        // writes only the slot at its root and each slot it then steps
+        // onto, cannot take a move back (`Detached`), so its ply never falls
+        // below the root's slot
         unsafe { self.stack[index].assume_init_ref() }
     }
 
@@ -1651,6 +1677,33 @@ impl Board {
     fn slot_mut(&mut self, index: usize) -> &mut Position {
         // SAFETY: as `slot`
         unsafe { self.stack[index].assume_init_mut() }
+    }
+
+    /// The slot a make reads and the one it writes.
+    #[inline(always)]
+    fn parent_and_child(&mut self, here: usize, next: usize) -> (&Position, &mut Position) {
+        debug_assert!(here < STACK_PLIES && next == (here + 1) % STACK_PLIES);
+        // SAFETY: both indices are inside the stack and they differ, since
+        // `next` follows `here` in a ring of more than one slot, so the
+        // shared borrow and the exclusive one do not overlap. Both slots are
+        // written. The parent is as `slot` says. The child has been written
+        // by a parse, which writes every slot, or by `Detached::make_move`,
+        // and the make's copy has since written all of it but the net's
+        // lanes. Those are still the lanes of whatever position stood there
+        // last, which is a valid `Net`, and `play_in_place` writes them
+        // before anything reads them
+        unsafe {
+            let base = self.stack.as_mut_ptr();
+            // Miri passes a reference to a slot nobody has written, so under
+            // it the child's slot is read as a value, which it does report.
+            // That is what holds `Detached::make_move` to its write
+            #[cfg(miri)]
+            let _: Position = (*base.add(next)).assume_init_read();
+            (
+                (*base.add(here)).assume_init_ref(),
+                (*base.add(next)).assume_init_mut(),
+            )
+        }
     }
 
     /// A copy of the board that holds the current position and the keys
@@ -1676,8 +1729,12 @@ impl Board {
     /// One slot of the stack copied into another, aligned loads and
     /// stores of [`POSITION_LANES`] lanes. An assignment compiles to a call to
     /// `memmove`, since the compiler cannot tell the two slots apart.
+    ///
+    /// Without `NET` the net's lanes are left out, for a make, which writes
+    /// them from the parent's (`play_in_place`). They are 256 of the slot's
+    /// 448 bytes.
     #[inline(always)]
-    fn copy_slot(&mut self, from: usize, to: usize) {
+    fn copy_slot<const NET: bool>(&mut self, from: usize, to: usize) {
         debug_assert!(from < STACK_PLIES && to < STACK_PLIES);
         #[cfg(target_arch = "x86_64")]
         // SAFETY: both callers reduce the indices modulo the stack's length,
@@ -1690,7 +1747,9 @@ impl Board {
             let src = base.add(from) as *const MaybeUninit<__m128i>;
             let dst = base.add(to) as *mut MaybeUninit<__m128i>;
             for lane in 0..POSITION_LANES {
-                dst.add(lane).write(src.add(lane).read());
+                if NET || !(NET_FIRST..NET_END).contains(&lane) {
+                    dst.add(lane).write(src.add(lane).read());
+                }
             }
         }
         #[cfg(not(target_arch = "x86_64"))]
@@ -1719,7 +1778,7 @@ impl Board {
         let here = self.ply % STACK_PLIES;
         self.keys[history_index(self.ply)] = self.slot(here).key;
         let next = (self.ply + 1) % STACK_PLIES;
-        self.copy_slot(here, next);
+        self.copy_slot::<true>(here, next);
         self.ply += 1;
         self.line_ply += 1;
         let child = self.slot_mut(next);
@@ -1749,10 +1808,12 @@ impl Board {
 
 impl Position {
     /// The move played on this position where it stands, the child's slot
-    /// already holding a copy of its parent. False if the move exposes its
+    /// already holding a copy of its parent in everything but the net's
+    /// lanes. Those are written here from `parent`, the parent's lanes, and
+    /// nothing reads the child's before that. False if the move exposes its
     /// own king, and the slot is then left as scratch.
     #[inline(always)]
-    fn play_in_place<const MAINTAIN_CHECKERS: bool>(&mut self, play: &Play) -> bool {
+    fn play_in_place<const MAINTAIN_CHECKERS: bool>(&mut self, play: &Play, parent: &Net) -> bool {
         let opposing_color = !self.active_color;
         let old_castle = self.castle;
         let bits = old_castle.bits()
@@ -1783,38 +1844,39 @@ impl Position {
                     self.key ^= ZOBRIST.en_passant_key(passed);
                 }
             }
-            if play.en_passant {
-                let taken = behind(play.to, self.active_color);
-                self.clear_piece_index(taken, Piece::Pawn, opposing_color);
-            }
         }
 
-        if let Some(capture) = play.capture {
-            if !play.en_passant {
-                self.fifty_move_rule = 0;
-                self.clear_piece_index(play.to, capture, opposing_color);
-            }
-        }
+        // The pieces move, and the child's lanes are written once, from the
+        // parent's and the rows of the move. Each arm asks the table for its
+        // rows again where it writes the lanes: a row handed on from the
+        // board's update through a merge of branches loses the alignment the
+        // compiler needs to add it straight from memory.
         let from_piece = self
             .get_piece_index(play.from)
             .expect("The from square must always be occupied");
-        self.move_piece(
-            play.from,
-            play.to,
-            from_piece,
-            play.promote,
-            self.active_color,
-        );
-
-        if play.castle {
-            match play.to {
-                C1 => self.move_piece(A1, D1, Piece::Rook, None, self.active_color),
-                C8 => self.move_piece(A8, D8, Piece::Rook, None, self.active_color),
-                G1 => self.move_piece(H1, F1, Piece::Rook, None, self.active_color),
-                G8 => self.move_piece(H8, F8, Piece::Rook, None, self.active_color),
-                _ => unreachable!(),
-            }
-        }
+        let color = self.active_color;
+        let landed = if play.promote.is_some() | play.en_passant | play.castle {
+            self.play_displacing(play, from_piece, parent)
+        } else if let Some(capture) = play.capture {
+            self.fifty_move_rule = 0;
+            self.lift_or_drop::<false>(play.to, capture, opposing_color);
+            self.shift(play.from, play.to, from_piece, color);
+            self.net.captured(
+                parent,
+                eval::row(play.from, from_piece, color),
+                eval::row(play.to, from_piece, color),
+                eval::row(play.to, capture, opposing_color),
+            );
+            from_piece
+        } else {
+            self.shift(play.from, play.to, from_piece, color);
+            self.net.moved(
+                parent,
+                eval::row(play.from, from_piece, color),
+                eval::row(play.to, from_piece, color),
+            );
+            from_piece
+        };
 
         let king_index = self.king_index(self.active_color);
         // A move can only expose its own king when there was a check to walk
@@ -1865,10 +1927,6 @@ impl Position {
             false
         } else {
             if MAINTAIN_CHECKERS {
-                let landed = match play.promote {
-                    Some(promote) => promote.into(),
-                    None => from_piece,
-                };
                 self.checkers = self.checkers_given(play, landed);
                 debug_assert_eq!(
                     self.checkers,
@@ -1883,8 +1941,63 @@ impl Position {
 }
 
 impl Position {
+    /// The pieces and the lanes of a promotion, an en passant capture or a
+    /// castle. They are about one move in fifty, so they are kept out of
+    /// line and `play_in_place` holds the quiet move and the plain capture.
+    /// Answers the piece that stands on the to square afterwards.
+    #[inline(never)]
+    fn play_displacing(&mut self, play: &Play, from_piece: Piece, parent: &Net) -> Piece {
+        let color = self.active_color;
+        let mut taken = None;
+        if play.en_passant {
+            let square = behind(play.to, color);
+            self.lift_or_drop::<false>(square, Piece::Pawn, !color);
+            taken = Some(eval::row(square, Piece::Pawn, !color));
+        } else if let Some(capture) = play.capture {
+            // a capturing promotion, a pawn's move, so the fifty move
+            // counter is already zero
+            self.lift_or_drop::<false>(play.to, capture, !color);
+            taken = Some(eval::row(play.to, capture, !color));
+        }
+        let left = eval::row(play.from, from_piece, color);
+        let landed = match play.promote {
+            // a promotion is not a relocation: the material and the phase
+            // both change
+            Some(promote) => {
+                self.lift_or_drop::<false>(play.from, from_piece, color);
+                self.lift_or_drop::<true>(play.to, promote.into(), color);
+                promote.into()
+            }
+            None => {
+                self.shift(play.from, play.to, from_piece, color);
+                from_piece
+            }
+        };
+        let arrived = eval::row(play.to, landed, color);
+        if play.castle {
+            let (from, to) = match play.to {
+                C1 => (A1, D1),
+                C8 => (A8, D8),
+                G1 => (H1, F1),
+                G8 => (H8, F8),
+                _ => unreachable!(),
+            };
+            self.shift(from, to, Piece::Rook, color);
+            let rook = [
+                eval::row(from, Piece::Rook, color),
+                eval::row(to, Piece::Rook, color),
+            ];
+            self.net.castled(parent, [left, arrived], rook);
+        } else if let Some(taken) = taken {
+            self.net.captured(parent, left, arrived, taken);
+        } else {
+            self.net.moved(parent, left, arrived);
+        }
+        landed
+    }
+
     /// Move a piece on the boards and `squares` alone. Its caller,
-    /// `relocate_piece_index`, keeps the keys and the accumulator.
+    /// `shift`, keeps the keys and the accumulator.
     #[inline(always)]
     fn relocate_bare(&mut self, from: u8, to: u8, piece: Piece, color: Color) {
         let both = (1u64 << from) | (1u64 << to);
@@ -1900,10 +2013,10 @@ impl Position {
         }
     }
 
-    /// Put down or pick up a piece on the boards and `squares` alone.
-    /// `set_piece_index` and `clear_piece_index` assert that a set lands on an
-    /// empty square and a clear on an occupied one, so this never asks what
-    /// was standing there.
+    /// Put down or pick up a piece on the boards and `squares` alone. Its
+    /// callers, `set_piece_index` and `lift_or_drop`, assert that a set lands
+    /// on an empty square and a clear on an occupied one, so this never asks
+    /// what was standing there.
     #[inline(always)]
     fn place_bare<const SET: bool>(&mut self, index: u8, piece: Piece, color: Color) {
         let board = &mut self.pieces[piece as usize];
@@ -1924,26 +2037,33 @@ impl Position {
         }
     }
 
+    /// Move a piece between two squares in everything but the net's lanes,
+    /// which a make writes from the parent's. A lift and a drop would change
+    /// the material and the phase and change them back, so this leaves both
+    /// alone.
     #[inline(always)]
-    fn move_piece(
-        &mut self,
-        from: u8,
-        to: u8,
-        piece: Piece,
-        promote_piece: Option<PromotePiece>,
-        color: Color,
-    ) {
+    fn shift(&mut self, from: u8, to: u8, piece: Piece, color: Color) {
         debug_assert!((self.black | self.white).is_bit_set(from));
         debug_assert!(!(self.black | self.white).is_bit_set(to));
-        match promote_piece {
-            // a promotion is not a relocation: the material and the phase
-            // both change
-            Some(promote) => {
-                self.clear_piece_index(from, piece, color);
-                self.set_piece_index(to, promote.into(), color);
-            }
-            None => self.relocate_piece_index(from, to, piece, color),
-        }
+        let left = eval::row(from, piece, color);
+        let arrived = eval::row(to, piece, color);
+        self.key ^= left.key ^ arrived.key;
+        self.eval.relocate(left, arrived);
+        self.relocate_bare(from, to, piece, color);
+    }
+
+    /// Put down or pick up a piece in everything but the net's lanes, which
+    /// a make writes from the parent's.
+    #[inline(always)]
+    fn lift_or_drop<const SET: bool>(&mut self, index: u8, piece: Piece, color: Color) {
+        debug_assert_eq!(
+            self.get_piece_and_color_index(index),
+            if SET { None } else { Some((piece, color)) }
+        );
+        let row = eval::row(index, piece, color);
+        self.key ^= row.key;
+        self.eval.count::<SET>(row, piece);
+        self.place_bare::<SET>(index, piece, color);
     }
 
     /// The castle rights this position has the pieces for: a right whose king
@@ -2388,41 +2508,16 @@ impl Position {
     fn set_piece_index(&mut self, index: u8, piece: Piece, color: Color) {
         debug_assert!(!self.black.is_bit_set(index));
         debug_assert!(!self.white.is_bit_set(index));
-        self.move_accumulators::<true>(index, piece, color);
+        let row = eval::row(index, piece, color);
+        self.key ^= row.key;
+        self.eval.count::<true>(row, piece);
+        self.net.count(row);
+        self.place_bare::<true>(index, piece, color);
     }
 
     fn set_piece(&mut self, piece: Piece, color: Color, rank: u8, file: File) {
         let index = coordinate_to_index(rank, file);
         self.set_piece_index(index, piece, color);
-    }
-
-    /// Move a piece between two squares. A clear and a set would change the
-    /// material and the phase and change them back, so this leaves both alone.
-    #[inline(always)]
-    fn relocate_piece_index(&mut self, from: u8, to: u8, piece: Piece, color: Color) {
-        debug_assert!(from != to);
-        debug_assert!(from < 64 && to < 64);
-        let left = eval::row(from, piece, color);
-        let arrived = eval::row(to, piece, color);
-        self.key ^= left.key ^ arrived.key;
-        self.eval.relocate(left, arrived);
-        self.relocate_bare(from, to, piece, color);
-    }
-
-    /// Take a piece off a square, undoing everything `set_piece_index` did.
-    #[inline]
-    fn clear_piece_index(&mut self, index: u8, piece: Piece, color: Color) {
-        debug_assert!((self.black | self.white).is_bit_set(index));
-        self.move_accumulators::<false>(index, piece, color);
-    }
-
-    /// Put down or pick up a piece, the two directions written once.
-    #[inline(always)]
-    fn move_accumulators<const SET: bool>(&mut self, index: u8, piece: Piece, color: Color) {
-        let row = eval::row(index, piece, color);
-        self.key ^= row.key;
-        self.eval.count::<SET>(row, piece);
-        self.place_bare::<SET>(index, piece, color);
     }
 
     /// What stands on a square, read rather than searched for.
@@ -2591,6 +2686,7 @@ impl Board {
                 .map_err(|e| e.to_string())?,
             plies_since_pass: u8::MAX,
             eval: Accumulator::EMPTY,
+            net: Net::EMPTY,
 
             key: INITIAL_KEY,
         };
@@ -3055,6 +3151,96 @@ mod make_move {
 }
 
 #[cfg(test)]
+mod net_lanes {
+    use super::{Accumulator, Board, Position, eval, fens};
+    use pretty_assertions::assert_eq;
+
+    /// Between them a quiet move, a capture, both castles, an en passant
+    /// capture, a promotion and a capturing promotion for each side.
+    pub(super) const KINDS: [&str; 3] = [
+        "r3k2r/pP1p4/8/2pP4/8/8/8/R3K2R w KQkq c6 0 1",
+        "r3k2r/8/8/8/2Pp4/8/Pp1P4/R3K2R b KQkq c3 0 1",
+        fens::KIWIPETE,
+    ];
+
+    fn assert_in_step(position: &Position, after: &str) {
+        assert_eq!(position.net, eval::recomputed_net(position), "{}", after);
+        assert_eq!(
+            position.eval,
+            Accumulator::recomputed(position),
+            "{}",
+            after
+        );
+        assert_eq!(position.key, position.recompute_key(), "{}", after);
+        assert_eq!(position.squares, position.recompute_squares(), "{}", after);
+    }
+
+    /// A make writes its child's lanes from the parent's, one way for each
+    /// kind of move, and the release build has no recompute beside it.
+    #[test]
+    fn every_kind_of_move_leaves_the_lanes_the_pieces_deserve() {
+        // by side, then the kind: a castle to each wing, an en passant
+        // capture, a promotion, a capturing promotion, a quiet move and a
+        // capture
+        let mut seen = [[0usize; 7]; 2];
+        for fen in KINDS {
+            let mut board = Board::from_fen(fen).unwrap();
+            let parent = *board;
+            let side = parent.active_color as usize;
+            for play in &board.generate_moves() {
+                let after = format!("{} in {}", play, fen);
+                if !board.make_move(play) {
+                    assert_eq!(*board, parent, "{}", after);
+                    continue;
+                }
+                assert_in_step(&board, &after);
+                let kind = if play.castle {
+                    usize::from(play.to % 8 == 2)
+                } else if play.en_passant {
+                    2
+                } else if play.promote.is_some() {
+                    3 + usize::from(play.capture.is_some())
+                } else {
+                    5 + usize::from(play.capture.is_some())
+                };
+                seen[side][kind] += 1;
+                board.undo_move();
+                assert_eq!(*board, parent, "{}", after);
+            }
+        }
+        assert!(seen.iter().flatten().all(|&count| count > 0), "{:?}", seen);
+    }
+
+    /// A detached board has written no slot but its root's, and a make
+    /// copies everything into the next slot but the lanes, so
+    /// `Detached::make_move` writes the slot first. Only Miri can tell that
+    /// write from its absence (`parent_and_child` has the read it reports),
+    /// and the Miri workflow runs this test for it.
+    #[test]
+    fn a_detached_board_leaves_the_lanes_the_pieces_deserve() {
+        // Miri takes minutes over all three, and the first has every kind
+        let fens = if cfg!(miri) { &KINDS[..1] } else { &KINDS[..] };
+        for &fen in fens {
+            let board = Board::from_fen(fen).unwrap();
+            for first in &board.generate_moves() {
+                let mut detached = board.detached();
+                if !detached.make_move(first) {
+                    continue;
+                }
+                assert_in_step(&detached, fen);
+                // a second ply, onto a slot the first make did not write
+                for reply in &detached.generate_moves() {
+                    if detached.make_move(reply) {
+                        assert_in_step(&detached, fen);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod null_move {
     use super::fens;
     use super::play_named;
@@ -3080,9 +3266,16 @@ mod null_move {
     fn a_pass_leaves_the_derived_state_in_step() {
         for fen in fens::CORE {
             let mut board = Board::from_fen(fen).unwrap();
+            // a parse writes the position into every slot, so a move is made
+            // and taken back first: the slot the pass writes then holds
+            // another position, and anything the pass did not copy shows
+            let moves = board.generate_moves();
+            assert!(moves.iter().any(|play| board.make_move(play)), "{}", fen);
+            board.undo_move();
             board.make_null_move();
             assert_eq!(board.key, board.recompute_key(), "{}", fen);
             assert_eq!(board.eval, Accumulator::recomputed(&board), "{}", fen);
+            assert_eq!(board.net, crate::eval::recomputed_net(&board), "{}", fen);
             assert_eq!(board.squares, board.recompute_squares(), "{}", fen);
             assert_eq!(board.checkers, board.recompute_checkers(), "{}", fen);
             assert_eq!(board.checkers, 0, "{}", fen);
@@ -3575,6 +3768,11 @@ mod in_step {
             board.eval,
             Accumulator::recomputed(board),
             "the evaluation drifted"
+        );
+        prop_assert_eq!(
+            board.net,
+            crate::eval::recomputed_net(board),
+            "the net's lanes drifted"
         );
         prop_assert_eq!(
             board.checkers,

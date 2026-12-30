@@ -175,38 +175,88 @@ pub(crate) const fn weights(square: u8, piece: Piece, color: Color) -> [[i16; WI
 /// The lanes wrap rather than check: a position with more pieces than a
 /// legal one can stand (a fen can state one) scores wrongly rather than
 /// panicking in a debug build.
+///
+/// Aligned to a cache line, so a position holds the lanes on four lines of
+/// their own. A make writes them from its parent's and copies the rest of
+/// the position (`Board::copy_slot`), and no load of the leaf's crosses a
+/// line.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[repr(align(64))]
 pub(crate) struct Net([[i16; WIDTH]; 2]);
 
 impl Net {
     pub(crate) const EMPTY: Self = Self([BIASES; 2]);
 
-    /// A piece counted on to or off of a square, from the piece's one row.
+    /// A piece counted on to a square, from the piece's one row, for a
+    /// parse. A make writes the lanes whole (`moved` and the two below it).
     #[inline(always)]
-    pub(crate) fn count<const SET: bool>(&mut self, row: &super::Row) {
+    pub(crate) fn count(&mut self, row: &super::Row) {
         for (lanes, weights) in self.0.iter_mut().zip(&row.net) {
             for (lane, &weight) in lanes.iter_mut().zip(weights) {
-                *lane = if SET {
-                    lane.wrapping_add(weight)
-                } else {
-                    lane.wrapping_sub(weight)
-                };
+                *lane = lane.wrapping_add(weight);
             }
         }
     }
 
-    /// A piece moving between two squares, from the two squares' rows.
+    /// The lanes after a piece moved between two squares, written from
+    /// `parent`, the lanes before it. A promotion is the same sum, with the
+    /// pawn's row left and the promoted piece's arrived.
+    ///
+    /// This and the two below write every lane and read none of their own,
+    /// which is what lets a make leave the lanes out of its copy. The adds
+    /// wrap, so the order they are taken in does not change the sum.
     #[inline(always)]
-    pub(crate) fn relocate(&mut self, left: &super::Row, arrived: &super::Row) {
-        for ((lanes, left), arrived) in self.0.iter_mut().zip(&left.net).zip(&arrived.net) {
-            for ((lane, &off), &on) in lanes.iter_mut().zip(left).zip(arrived) {
-                *lane = lane.wrapping_add(on.wrapping_sub(off));
+    pub(crate) fn moved(&mut self, parent: &Self, left: &super::Row, arrived: &super::Row) {
+        for side in 0..2 {
+            for lane in 0..WIDTH {
+                self.0[side][lane] = parent.0[side][lane]
+                    .wrapping_add(arrived.net[side][lane])
+                    .wrapping_sub(left.net[side][lane]);
+            }
+        }
+    }
+
+    /// `moved` with a piece taken off as well.
+    #[inline(always)]
+    pub(crate) fn captured(
+        &mut self,
+        parent: &Self,
+        left: &super::Row,
+        arrived: &super::Row,
+        taken: &super::Row,
+    ) {
+        for side in 0..2 {
+            for lane in 0..WIDTH {
+                self.0[side][lane] = parent.0[side][lane]
+                    .wrapping_add(arrived.net[side][lane])
+                    .wrapping_sub(left.net[side][lane])
+                    .wrapping_sub(taken.net[side][lane]);
+            }
+        }
+    }
+
+    /// `moved` for the king and the rook of a castle, each as the row it
+    /// left and the row it arrived on.
+    #[inline(always)]
+    pub(crate) fn castled(
+        &mut self,
+        parent: &Self,
+        king: [&super::Row; 2],
+        rook: [&super::Row; 2],
+    ) {
+        for side in 0..2 {
+            for lane in 0..WIDTH {
+                self.0[side][lane] = parent.0[side][lane]
+                    .wrapping_add(king[1].net[side][lane])
+                    .wrapping_sub(king[0].net[side][lane])
+                    .wrapping_add(rook[1].net[side][lane])
+                    .wrapping_sub(rook[0].net[side][lane]);
             }
         }
     }
 
     /// The state the pieces deserve, read from the file rather than through
-    /// `count`, for `Accumulator::recomputed`.
+    /// `count`, for `Position::debug_assert_state_in_step`.
     pub(crate) fn of(pieces: impl Iterator<Item = (u8, Piece, Color)>) -> Self {
         let mut out = Self::EMPTY;
         for (square, piece, color) in pieces {

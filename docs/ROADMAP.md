@@ -66,19 +66,23 @@ worth doing.
   whose king or rook is not standing on its square is dropped, and so is a square that is not
   on the rank a double push crosses, is occupied, has no pawn placed to take there, or has no
   enemy pawn behind it
-- nothing validates the `unsafe` operations but the loads in the net's leaf. `arche-core/Cargo.toml` lists them and
+- nothing validates the `unsafe` operations but the loads in the net's leaf and the slot a
+  detached board's make takes as a position. `arche-core/Cargo.toml` lists them and
   denies `unsafe_op_in_unsafe_fn`, so every one of them sits in a block carrying a
   `SAFETY` note, and the `arche` crate forbids unsafe outright. That is the half a compiler
   can check. The other half is Miri, which needs nightly, and a weekly workflow runs it
-  over the net's leaf alone. Each of the generator's six sites,
+  over the net's leaf and a detached board's make and nothing else. Each of the
+  generator's six sites,
   and the static exchange gain array's `assume_init`, are ones where a slip is undefined
   behaviour rather than a wrong answer: the captures written through a cursor into the move
   list before `set_len`, and the quiet moves written unchecked into a buffer that holds only
   because no side has more than 63 pieces besides its king, of at most 27 quiet moves each.
-  So are the position stack's four: reading a slot, shared and mutable, that no parse or
+  So are the position stack's five: reading a slot, shared and mutable, that no parse or
   make has written (a detached board cannot take a move back past the one slot it writes);
-  the copy of one slot into another, whose indices must fall inside the stack; and the
-  detached board, which writes one slot of an uninitialised board. The ordering's SSE blocks
+  a make's borrow of its parent's slot and its child's at once, which must be two slots and
+  both written (a detached board writes the child's before each make); the copy of one slot
+  into another, whose indices must fall inside the stack; and the detached board, which
+  writes one slot of an uninitialised board. The ordering's SSE blocks
   are too: a load or a store past the keys, the moves or the history table reads or writes
   memory the array does not own, and so is the table's: an index past the length reads past
   its end, and the aligned load faults on an address that is not aligned. So are the net's
@@ -489,9 +493,9 @@ since replaced them.
   attribute pays and the code carries it. So the answer belongs to the call
   site rather than to the function, and nothing about the shape of either
   says which way it will go. Measured where it stands, the attribute does
-  pay on `move_piece`, `search_child`, `keyed`, the table's probe and the
-  lookup behind it, and it paid on `undo_move` before copy-make made that
-  two decrements.
+  pay on `shift` (`move_piece` when it was measured), `search_child`,
+  `keyed`, the table's probe and the lookup behind it, and it paid on
+  `undo_move` before copy-make made that two decrements.
 - Comparing a `Play` as its six bytes, the way `CastlePermissions` compares
   its four. 0.9% more instructions. The derive reads a field and branches,
   which is the right shape here: the killers are asked about every quiet
