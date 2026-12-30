@@ -35,7 +35,8 @@ plus the answer of a small neural net.
   into the next slot and plays the move there, placing every piece through one
   function that keeps the derived state in sync; the unmake steps the ply back.
   The copy leaves out the net's hidden layer, which is 256 of the 448 bytes:
-  the make writes the child's from the parent's and the rows of the move.
+  the make writes the child's from the parent's and the rows of the move. The
+  make is compiled twice, once for AVX2, and asks the processor which to run.
   Debug builds recompute the derived state from scratch after every make and
   unmake and assert it matches, so a bug in an incremental update fails tests
   instead of misevaluating quietly. It holds no weight: the evaluation keeps

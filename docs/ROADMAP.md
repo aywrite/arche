@@ -87,7 +87,9 @@ worth doing.
   memory the array does not own, and so is the table's: an index past the length reads past
   its end, and the aligned load faults on an address that is not aligned. So are the net's
   two: its AVX2 leaf called on a processor without the instructions, and a load past the
-  end of its lanes or weights. A slip in the
+  end of its lanes or weights. So are the two of the make's AVX2 instance: the call on a
+  processor without the instructions, and its copy of a slot 32 bytes at a time, which
+  needs the slot aligned and an even count of lanes long. A slip in the
   `madvise` is a refused call or a huge page flag on memory the table does not own, not
   undefined behaviour, and a slip in the prefetch fetches the wrong line, since the
   instruction faults on no address. The exposure is carried knowingly until the

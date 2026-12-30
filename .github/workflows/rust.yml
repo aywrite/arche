@@ -71,7 +71,8 @@ jobs:
 
   # The third level a release ships. The compiler writes the net's
   # accumulator update at the width of the build, so this is where the tests
-  # run it on the wider registers.
+  # run all of it on the wider registers. The other builds have them in the
+  # make's AVX2 instance alone.
   test-v3:
     runs-on: ubuntu-latest
     env:

@@ -42,12 +42,14 @@ const MATERIAL: [u32; 6] = [100, 310, 320, 500, 900, 10000];
 #[derive(Debug, Clone, Copy)]
 #[repr(C, align(32))]
 pub(crate) struct Row {
+    /// The net's input weights as black sees the piece and as white does.
+    /// First, so that they sit on the row's 32 byte boundary and the AVX2
+    /// make adds them straight from memory.
+    pub(crate) net: [[i16; net::WIDTH]; 2],
     pub(crate) psqt: i32,
     /// The piece's material, signed from white's side like `psqt`.
     pub(crate) material: i32,
     pub(crate) key: u64,
-    /// The net's input weights as black sees the piece and as white does.
-    pub(crate) net: [[i16; net::WIDTH]; 2],
 }
 
 pub(crate) static ROWS: [Row; 768] = rows();
