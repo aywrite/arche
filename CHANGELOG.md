@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.4.13-rc.1] - 2026-12-29
+## [0.5.0] - 2026-12-30
 
 ### Features
 
@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file.
 - *(eval)* Replace the hand written terms with an NNUE over the tables [bench 6962461] [elo +18 ±11 (sprt [-5, 0] passed, 2000 games, 10+0.1, vs 3e0159f)]
 - *(eval)* Train the net for twice as many passes [bench 6632932] [elo +10 ±7 (sprt [0, 10] passed, 3500 games, 10+0.1, vs 7e44eb5)]
 - *(eval)* Train the net on twice the positions [bench 6469276] [elo +48 ±20 (sprt [0, 10] passed, 500 games, 10+0.1, vs 4627ece)]
+- *(eval)* Train the net on 40 million positions [bench 9201495] [elo +11 ±8 (sprt [0, 10] passed, 2500 games, 10+0.1, vs 4f27466)]
 
 ### Bug Fixes
 
@@ -29,6 +30,11 @@ All notable changes to this project will be documented in this file.
 - *(release)* Move the blitz and 40/15 gauntlets up to bracket 3280 and 3250
 - *(search)* Judge a warm search's move by the config that chose it
 - *(docs)* Correct the stale comments and docs left by the net
+- *(search)* Close test gaps in the soft line, the net and the match workflows
+- *(docs)* Record three rejected retunes of the search against the net
+- *(eval)* Hold both forms of the NNUE's leaf to its definition
+- *(ci)* Run the tests on the x86-64-v3 build
+- *(ci)* Run the net's leaf under Miri once a week
 
 ## [0.4.12] - 2026-12-24
 
