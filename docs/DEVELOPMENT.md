@@ -53,6 +53,13 @@ tested on both:
 RUSTFLAGS="-C target-cpu=x86-64" cargo test --workspace --release
 ```
 
+and for x86-64-v3, the widest level a release ships, where the net's
+accumulator update is compiled for the AVX2 registers:
+
+```
+RUSTFLAGS="-C target-cpu=x86-64-v3" cargo test --workspace --release
+```
+
 The net's leaf has a scalar form and an AVX2 one, and the processor picks as
 the engine runs. Each has a test that calls it by name. On an x86-64 machine
 without AVX2 the second fails rather than pass having run nothing, and
