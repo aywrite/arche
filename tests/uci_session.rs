@@ -375,14 +375,14 @@ const WAC_021: &str = "5rk1/1b3p1p/pp3p2/3n1N2/1P6/P1qB1PP1/3Q3P/4R1K1 w - - 0 1
 fn the_move_a_swap_answers_with_opens_the_last_line_said() {
     // a node budget, so the cut falls on the same node on every machine.
     // It has to land after an iteration reports its floor and before that
-    // iteration ends: depth eleven answers d3e2 and finishes at 374,006
-    // nodes, and depth twelve reports d3e2 as a floor at 592,989 nodes and
-    // finishes at 887,001. The floor names the move depth eleven
+    // iteration ends: depth seven answers d3e2 and finishes at 51,106
+    // nodes, and depth eight reports d3e2 as a floor at 58,104 nodes and
+    // finishes at 80,497. The floor names the move depth seven
     // answered, so the swap is to the same move. The budget moves with the
     // tree, in the commit that moved it
     let mut s = Session::start(&[]);
     s.say(&format!("position fen {}", SHARP_MIDDLEGAME));
-    s.say("go nodes 740000");
+    s.say("go nodes 70000");
     let answer = s.wait_for(|l| l.starts_with("bestmove"));
     let best = move_of(&answer);
     let info = s
@@ -417,12 +417,12 @@ fn line_opens_with(info: &str) -> &str {
 #[test]
 fn an_iteration_no_root_move_reached_answers_with_the_depth_before_it() {
     // depth five of the sharp middlegame fails low, and the last ceiling
-    // names a4d1 where depth four answered a1d1. The budget lands inside
+    // names d3b1 where depth four answered a1d1. The budget lands inside
     // the search that follows, which has reached nothing above alpha by
     // then, so depth four's move still answers
     let mut s = Session::start(&[]);
     s.say(&format!("position fen {}", SHARP_MIDDLEGAME));
-    s.say("go nodes 12000");
+    s.say("go nodes 13000");
     let answer = s.wait_for(|l| l.starts_with("bestmove"));
     let best = move_of(&answer);
 
@@ -474,9 +474,9 @@ fn an_iteration_no_root_move_reached_answers_with_the_depth_before_it() {
         score_of(completed),
         "the last line moved the score the answering depth said"
     );
-    assert_eq!(nodes_of(total), 12000, "the last line is not the budget");
+    assert_eq!(nodes_of(total), 13000, "the last line is not the budget");
     assert!(
-        nodes_of(ceiling) < 12000,
+        nodes_of(ceiling) < 13000,
         "the ceiling already covered the whole search: {}",
         ceiling
     );
@@ -485,7 +485,7 @@ fn an_iteration_no_root_move_reached_answers_with_the_depth_before_it() {
 
 #[test]
 fn a_root_move_that_reaches_beta_is_reported_as_a_floor_and_then_answered_with() {
-    // WAC.021 is worth 147 at depth five and 213 at depth six, so d2c3
+    // WAC.021 is worth 139 at depth five and 206 at depth six, so d2c3
     // reaches beta at depth six, is reported as a floor and is searched
     // again with beta raised. Both lines name the same move, because the
     // wider search tries it first. A fixed depth, so nothing is aborted and

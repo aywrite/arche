@@ -82,20 +82,20 @@ pub struct AcceptedLoss {
 /// what depth six answers with instead and the depth the suite's move comes
 /// back at, read one position at a time under the net the evaluation has
 /// now. Two more stood here, WAC.232 and WAC.239, until a refit of the
-/// evaluation found both. This net finds the second and not the first.
+/// evaluation found both. This net finds neither at that depth.
 ///
 /// A position the suite misses and this list does not name was not
 /// accepted.
 pub const ACCEPTED_LOSSES: &[AcceptedLoss] = &[
     AcceptedLoss {
         id: "WAC.242",
-        why: "depth six answers b1a2 at 83 and the rook to the seventh \
-              comes back at depth eight at 543",
+        why: "depth six answers b2b4 at 114 and the rook to the seventh \
+              comes back at depth nine at 588",
         until: "0.6.0",
     },
     AcceptedLoss {
         id: "WAC.266",
-        why: "depth six answers f2g3 at -30 and depth nine answers h8h2 \
+        why: "depth six answers f2g3 at -26 and depth eight answers h8h2 \
               with a mate in six",
         until: "0.6.0",
     },
