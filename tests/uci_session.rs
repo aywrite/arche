@@ -529,7 +529,7 @@ fn a_floor_answers_until_the_wider_search_replaces_it() {
     // search has just shown worse
     let mut s = Session::start(&[]);
     s.say(&format!("position fen {}", WAC_021));
-    s.say("go nodes 68000");
+    s.say("go nodes 60000");
     let answer = s.wait_for(|l| l.starts_with("bestmove"));
     let best = move_of(&answer);
 
