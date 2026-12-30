@@ -207,6 +207,8 @@ const NET_END: usize = NET_FIRST + std::mem::size_of::<Net>() / 16;
 // whole cache lines, so no load of the net's lanes crosses one
 const _: () = assert!(std::mem::offset_of!(Position, net) % 64 == 0);
 const _: () = assert!(std::mem::size_of::<Net>() % 64 == 0);
+// the AVX2 make copies the slot's lanes in pairs
+const _: () = assert!(POSITION_LANES % 2 == 0);
 const _: () = assert!(u8::MAX as usize == HISTORY_PLIES - 1);
 
 const A1: u8 = 0;
@@ -1612,15 +1614,55 @@ impl Board {
         key
     }
 
+    /// Make a move, with 32 byte registers where the processor has them.
+    ///
+    /// The build plays on processors without AVX2, so the make asks as it
+    /// runs, as the net's leaf does. The whole make is compiled twice rather
+    /// than its vector loops alone: a function compiled for AVX2 cannot be
+    /// inlined into one that is not, so the loops alone would each be a call
+    /// out of the make. Out of line, so that the search's callers hold a
+    /// call and not the test.
+    #[inline(never)]
     pub(crate) fn make_move(&mut self, play: &Play) -> bool {
-        self.make_move_impl::<true>(play)
+        #[cfg(target_arch = "x86_64")]
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: the processor has been asked for the one feature the
+            // function needs
+            return unsafe { self.make_move_avx2(play) };
+        }
+        self.make_move_plain(play)
+    }
+
+    #[inline(never)]
+    fn make_move_plain(&mut self, play: &Play) -> bool {
+        self.make_move_impl::<true, false>(play)
+    }
+
+    /// `make_move_plain` compiled for AVX2: the copy and the net's lanes
+    /// take half the vectors, from the same source.
+    ///
+    /// # Safety
+    ///
+    /// The processor has to have AVX2.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    unsafe fn make_move_avx2(&mut self, play: &Play) -> bool {
+        self.make_move_impl::<true, true>(play)
     }
 
     /// Perft counts with MAINTAIN_CHECKERS off: the legality probe then runs
     /// unconditionally, since the stale checkers cannot be consulted, and
     /// `checkers_given` is skipped. The walk's moves are played on copies,
     /// so the board's checkers are intact once it unwinds.
-    fn make_move_impl<const MAINTAIN_CHECKERS: bool>(&mut self, play: &Play) -> bool {
+    ///
+    /// `WIDE` copies the slot 32 bytes at a time, and only `make_move_avx2`
+    /// may ask for it. Inlined into each of its callers, so that each is one
+    /// function compiled for its own registers.
+    #[inline(always)]
+    fn make_move_impl<const MAINTAIN_CHECKERS: bool, const WIDE: bool>(
+        &mut self,
+        play: &Play,
+    ) -> bool {
         // A king step is legal exactly when its landing square is unattacked
         // with the king lifted off its own square, so it is settled from the
         // boards before anything moves. An illegal one (most illegal moves
@@ -1651,7 +1693,7 @@ impl Board {
         }
         self.keys[history_index(self.ply)] = self.slot(here).key;
         let next = (self.ply + 1) % STACK_PLIES;
-        self.copy_slot::<false>(here, next);
+        self.copy_slot::<false, WIDE>(here, next);
         let (parent, child) = self.parent_and_child(here, next);
         if child.play_in_place::<MAINTAIN_CHECKERS>(play, &parent.net) {
             self.ply += 1;
@@ -1732,23 +1774,36 @@ impl Board {
     ///
     /// Without `NET` the net's lanes are left out, for a make, which writes
     /// them from the parent's (`play_in_place`). They are 256 of the slot's
-    /// 448 bytes.
+    /// 448 bytes. `WIDE` takes the lanes in pairs, 32 bytes at a time, and
+    /// is for a caller compiled for AVX2.
     #[inline(always)]
-    fn copy_slot<const NET: bool>(&mut self, from: usize, to: usize) {
+    fn copy_slot<const NET: bool, const WIDE: bool>(&mut self, from: usize, to: usize) {
         debug_assert!(from < STACK_PLIES && to < STACK_PLIES);
         #[cfg(target_arch = "x86_64")]
         // SAFETY: both callers reduce the indices modulo the stack's length,
         // so both pointers fall inside the array, and a slot is aligned to
-        // 64 and is POSITION_LANES whole lanes long, so each lane is aligned
-        // and inside it. Each is read before it is written.
+        // 64 and is POSITION_LANES whole lanes long, an even count, so each
+        // lane and each pair of lanes is aligned and inside it. Each is read
+        // before it is written. The 32 byte moves are AVX instructions only
+        // inside `make_move_avx2`, the one caller that asks for them
         unsafe {
-            use std::arch::x86_64::__m128i;
+            use std::arch::x86_64::{__m128i, __m256i};
             let base = self.stack.as_mut_ptr();
-            let src = base.add(from) as *const MaybeUninit<__m128i>;
-            let dst = base.add(to) as *mut MaybeUninit<__m128i>;
-            for lane in 0..POSITION_LANES {
-                if NET || !(NET_FIRST..NET_END).contains(&lane) {
-                    dst.add(lane).write(src.add(lane).read());
+            if WIDE {
+                let src = base.add(from) as *const MaybeUninit<__m256i>;
+                let dst = base.add(to) as *mut MaybeUninit<__m256i>;
+                for pair in 0..POSITION_LANES / 2 {
+                    if NET || !(NET_FIRST / 2..NET_END / 2).contains(&pair) {
+                        dst.add(pair).write(src.add(pair).read());
+                    }
+                }
+            } else {
+                let src = base.add(from) as *const MaybeUninit<__m128i>;
+                let dst = base.add(to) as *mut MaybeUninit<__m128i>;
+                for lane in 0..POSITION_LANES {
+                    if NET || !(NET_FIRST..NET_END).contains(&lane) {
+                        dst.add(lane).write(src.add(lane).read());
+                    }
                 }
             }
         }
@@ -1778,7 +1833,7 @@ impl Board {
         let here = self.ply % STACK_PLIES;
         self.keys[history_index(self.ply)] = self.slot(here).key;
         let next = (self.ply + 1) % STACK_PLIES;
-        self.copy_slot::<true>(here, next);
+        self.copy_slot::<true, false>(here, next);
         self.ply += 1;
         self.line_ply += 1;
         let child = self.slot_mut(next);
@@ -2237,6 +2292,10 @@ impl Position {
     ///
     /// The direct and slider findings accumulate rather than short circuit:
     /// a double check is answered differently to a single one.
+    ///
+    /// Forced inline: with two instances of the make to go into, the
+    /// compiler otherwise leaves it out of both.
+    #[inline(always)]
     fn checkers_given(&self, play: &Play, landed: Piece) -> u64 {
         let defender = self.active_color;
         let king = self.king_index(defender);
@@ -2622,7 +2681,7 @@ impl Board {
             self.generate_moves()
         };
         for m in &moves {
-            if self.make_move_impl::<MAINTAIN_CHECKERS>(m) {
+            if self.make_move_impl::<MAINTAIN_CHECKERS, false>(m) {
                 nodes += self.perft_impl::<MAINTAIN_CHECKERS, THROUGH_EVASIONS>(depth - 1);
                 self.undo_move();
             }
@@ -3209,6 +3268,50 @@ mod net_lanes {
             }
         }
         assert!(seen.iter().flatten().all(|&count| count > 0), "{:?}", seen);
+    }
+
+    /// The make is compiled twice, and the machine that runs the tests
+    /// takes one of the two forms through `make_move`, so each is called by
+    /// name. Each board makes every move in turn: the slot a make writes
+    /// then holds the child of the move before, and a lane its copy missed
+    /// shows. On a board fresh from a parse every slot holds the parent.
+    #[test]
+    fn the_plain_make_and_the_wide_one_leave_the_same_position() {
+        #[cfg(target_arch = "x86_64")]
+        assert!(
+            std::arch::is_x86_feature_detected!("avx2"),
+            "this processor has no AVX2, so the AVX2 make is not tested here; \
+             `-- --skip the_wide_one` runs the rest"
+        );
+        let mut compared = 0;
+        for fen in KINDS.into_iter().chain(fens::CORE) {
+            let board = Board::from_fen(fen).unwrap();
+            let (mut plain, mut either) = (board.clone(), board.clone());
+            #[cfg(target_arch = "x86_64")]
+            let mut wide = board.clone();
+            for play in &board.generate_moves() {
+                let stood = plain.make_move_plain(play);
+                assert_eq!(either.make_move(play), stood, "{} in {}", play, fen);
+                assert_eq!(*either, *plain, "{} in {}", play, fen);
+                #[cfg(target_arch = "x86_64")]
+                {
+                    // SAFETY: the processor was asked above
+                    let wide_stood = unsafe { wide.make_move_avx2(play) };
+                    assert_eq!(wide_stood, stood, "{} in {}", play, fen);
+                    assert_eq!(*wide, *plain, "{} in {}", play, fen);
+                    if stood {
+                        wide.undo_move();
+                    }
+                }
+                compared += 1;
+                if stood {
+                    assert_in_step(&plain, fen);
+                    plain.undo_move();
+                    either.undo_move();
+                }
+            }
+        }
+        assert!(compared > 200, "{} makes compared", compared);
     }
 
     /// A detached board has written no slot but its root's, and a make

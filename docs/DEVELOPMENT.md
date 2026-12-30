@@ -65,6 +65,12 @@ the engine runs. Each has a test that calls it by name. On an x86-64 machine
 without AVX2 the second fails rather than pass having run nothing, and
 `-- --skip the_avx2_leaf` leaves it out.
 
+The make is compiled twice in the same way, plainly and for AVX2, and one
+test makes every move through both instances by name and holds the positions
+equal. It fails on an x86-64 machine without AVX2 for the same reason, and
+`-- --skip the_wide_one` leaves it out. On the x86-64-v3 build both instances
+are compiled for AVX2 and differ only in how they copy a slot.
+
 The Miri workflow runs the leaf's two under Miri once a week, which reports
 undefined behaviour the processor lets pass, such as an aligned load of lanes
 that are not aligned. It runs one test of the board beside them, a detached
