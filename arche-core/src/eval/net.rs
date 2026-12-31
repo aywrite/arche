@@ -25,11 +25,14 @@
 
 use crate::misc::{Color, Piece};
 
+/// A piece of a colour on a square.
+pub(crate) type Standing = (u8, Piece, Color);
+
 /// Own and other side, six pieces, sixty four squares.
 const FEATURES: usize = 2 * 6 * 64;
 
 /// Lanes a side.
-pub(crate) const WIDTH: usize = 64;
+const WIDTH: usize = 64;
 
 /// Rows of output weights. With eight, the count of pieces picks one.
 const ROWS: usize = 8;
@@ -66,9 +69,21 @@ const BIASES: [i16; WIDTH] = {
     out
 };
 
-/// A static on a cache line, for weights the leaf loads 32 bytes at a time.
+/// A static on a cache line, for weights read 32 bytes at a time.
 #[repr(align(64))]
 struct Aligned<T>(T);
+
+/// By feature. Aligned as the outputs are, since a make adds these straight
+/// from memory.
+static INPUTS: Aligned<[[i16; WIDTH]; FEATURES]> = {
+    let mut out = [[0; WIDTH]; FEATURES];
+    let mut at = 0;
+    while at < FEATURES * WIDTH {
+        out[at / WIDTH][at % WIDTH] = i16_at(at);
+        at += 1;
+    }
+    Aligned(out)
+};
 
 /// By row, then the side to move's lanes and the other side's. Aligned
 /// because the compiler loads a 32 byte register in two halves from an
@@ -139,34 +154,19 @@ const _: () = assert!(in_range(), "a legal position could overflow the net");
 /// The feature a piece sets, seen from `perspective`:
 /// `(0 if own else 384) + piece × 64 + square`, the square flipped by rank for
 /// black.
-const fn feature(perspective: Color, index: u8, piece: Piece, color: Color) -> usize {
+#[inline(always)]
+fn feature(perspective: Color, index: u8, piece: Piece, color: Color) -> usize {
     let square = match perspective {
         Color::White => index,
         Color::Black => index ^ 56,
-    } as usize;
+    } as usize
+        & 63;
     let side = if color as usize == perspective as usize {
         0
     } else {
         384
     };
     side + piece as usize * 64 + square
-}
-
-/// The input weights of one piece on one square, as black sees it and as
-/// white does, for `eval::Row`.
-pub(crate) const fn weights(square: u8, piece: Piece, color: Color) -> [[i16; WIDTH]; 2] {
-    let mut out = [[0; WIDTH]; 2];
-    let (black, white) = (
-        feature(Color::Black, square, piece, color),
-        feature(Color::White, square, piece, color),
-    );
-    let mut lane = 0;
-    while lane < WIDTH {
-        out[Color::Black as usize][lane] = input(black, lane);
-        out[Color::White as usize][lane] = input(white, lane);
-        lane += 1;
-    }
-    out
 }
 
 /// The hidden layer before it is clipped, for each side of the board, by
@@ -187,77 +187,54 @@ pub(crate) struct Net([[i16; WIDTH]; 2]);
 impl Net {
     pub(crate) const EMPTY: Self = Self([BIASES; 2]);
 
-    /// A piece counted on to a square, from the piece's one row, for a
-    /// parse. A make writes the lanes whole (`moved` and the two below it).
+    /// A piece counted on to a square, for a parse. A make writes the lanes
+    /// whole (`step`).
     #[inline(always)]
-    pub(crate) fn count(&mut self, row: &super::Row) {
-        for (lanes, weights) in self.0.iter_mut().zip(&row.net) {
-            for (lane, &weight) in lanes.iter_mut().zip(weights) {
+    pub(crate) fn count(&mut self, (square, piece, color): Standing) {
+        for side in [Color::Black, Color::White] {
+            let weights = &INPUTS.0[feature(side, square, piece, color)];
+            for (lane, &weight) in self.0[side as usize].iter_mut().zip(weights) {
                 *lane = lane.wrapping_add(weight);
             }
         }
     }
 
-    /// The lanes after a piece moved between two squares, written from
-    /// `parent`, the lanes before it. A promotion is the same sum, with the
-    /// pawn's row left and the promoted piece's arrived.
+    /// The lanes after a move, written from `parent`, the lanes before it:
+    /// what `arrived` on its square is counted on and what `left` its square
+    /// is counted off. A promotion is a pawn that left and a queen that
+    /// arrived, and a castle is two of each.
     ///
-    /// This and the two below write every lane and read none of their own,
-    /// which is what lets a make leave the lanes out of its copy. The adds
-    /// wrap, so the order they are taken in does not change the sum.
+    /// This writes every lane and reads none of its own, which is what lets
+    /// a make leave the lanes out of its copy. The adds wrap, so the order
+    /// they are taken in does not change the sum.
     #[inline(always)]
-    pub(crate) fn moved(&mut self, parent: &Self, left: &super::Row, arrived: &super::Row) {
-        for side in 0..2 {
-            for lane in 0..WIDTH {
-                self.0[side][lane] = parent.0[side][lane]
-                    .wrapping_add(arrived.net[side][lane])
-                    .wrapping_sub(left.net[side][lane]);
-            }
-        }
-    }
-
-    /// `moved` with a piece taken off as well.
-    #[inline(always)]
-    pub(crate) fn captured(
+    pub(crate) fn step<const ARRIVED: usize, const LEFT: usize>(
         &mut self,
         parent: &Self,
-        left: &super::Row,
-        arrived: &super::Row,
-        taken: &super::Row,
+        arrived: [Standing; ARRIVED],
+        left: [Standing; LEFT],
     ) {
-        for side in 0..2 {
-            for lane in 0..WIDTH {
-                self.0[side][lane] = parent.0[side][lane]
-                    .wrapping_add(arrived.net[side][lane])
-                    .wrapping_sub(left.net[side][lane])
-                    .wrapping_sub(taken.net[side][lane]);
-            }
-        }
-    }
-
-    /// `moved` for the king and the rook of a castle, each as the row it
-    /// left and the row it arrived on.
-    #[inline(always)]
-    pub(crate) fn castled(
-        &mut self,
-        parent: &Self,
-        king: [&super::Row; 2],
-        rook: [&super::Row; 2],
-    ) {
-        for side in 0..2 {
-            for lane in 0..WIDTH {
-                self.0[side][lane] = parent.0[side][lane]
-                    .wrapping_add(king[1].net[side][lane])
-                    .wrapping_sub(king[0].net[side][lane])
-                    .wrapping_add(rook[1].net[side][lane])
-                    .wrapping_sub(rook[0].net[side][lane]);
+        for side in [Color::Black, Color::White] {
+            let weights =
+                |(square, piece, color): Standing| &INPUTS.0[feature(side, square, piece, color)];
+            let (arrived, left) = (arrived.map(weights), left.map(weights));
+            let (lanes, before) = (&mut self.0[side as usize], &parent.0[side as usize]);
+            for at in 0..WIDTH {
+                let mut lane = before[at];
+                for weights in arrived {
+                    lane = lane.wrapping_add(weights[at]);
+                }
+                for weights in left {
+                    lane = lane.wrapping_sub(weights[at]);
+                }
+                lanes[at] = lane;
             }
         }
     }
 
     /// The state the pieces deserve, read from the file rather than through
-    /// `count`, for `Position::debug_assert_state_in_step`.
-    pub(crate) fn of(pieces: impl Iterator<Item = (u8, Piece, Color)>) -> Self {
+    /// `INPUTS`, for `Position::debug_assert_state_in_step`.
+    pub(crate) fn of(pieces: impl Iterator<Item = Standing>) -> Self {
         let mut out = Self::EMPTY;
         for (square, piece, color) in pieces {
             for side in [Color::Black, Color::White] {
@@ -459,7 +436,7 @@ mod answers {
 /// made up, since a legal position reaches few of the values one can hold.
 #[cfg(test)]
 mod leaf_forms {
-    use super::{INPUT_ONE, Net, OUTPUT_BIASES, OUTPUTS, ROWS, WIDTH};
+    use super::{INPUT_ONE, Net, OUTPUT_BIASES, OUTPUTS, WIDTH};
     use crate::misc::Color;
     use pretty_assertions::assert_eq;
     use proptest::prelude::*;
@@ -473,9 +450,9 @@ mod leaf_forms {
         let net = Net(lanes);
         for side in [Color::Black, Color::White] {
             let halves = [&lanes[side as usize], &lanes[!side as usize]];
-            for row in 0..ROWS {
-                let mut stated = i64::from(OUTPUT_BIASES[row]);
-                for (lanes, weights) in halves.into_iter().zip(&OUTPUTS.0[row]) {
+            for (row, (&bias, weights)) in OUTPUT_BIASES.iter().zip(&OUTPUTS.0).enumerate() {
+                let mut stated = i64::from(bias);
+                for (lanes, weights) in halves.into_iter().zip(weights) {
                     for (&lane, &weight) in lanes.iter().zip(weights) {
                         let v = i64::from(lane).clamp(0, INPUT_ONE);
                         stated += v * v * i64::from(weight);

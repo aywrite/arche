@@ -582,7 +582,7 @@ pub struct Position {
     pub(crate) eval: Accumulator,
     // the net's hidden layer, which the eval module owns as well. Apart from
     // `eval` because a make copies that and does not copy this: it writes
-    // the child's lanes from the parent's and the rows of the move. Its
+    // the child's lanes from the parent's and the pieces that moved. Its
     // alignment puts it on cache lines of its own
     pub(crate) net: Net,
 
@@ -1941,10 +1941,8 @@ impl Position {
         }
 
         // The pieces move, and the child's lanes are written once, from the
-        // parent's and the rows of the move. Each arm asks the table for its
-        // rows again where it writes the lanes: a row handed on from the
-        // board's update through a merge of branches loses the alignment the
-        // compiler needs to add it straight from memory.
+        // parent's and the pieces the move touched. Each arm writes them for
+        // itself, so that the count of those pieces is known as it compiles.
         let from_piece = self
             .get_piece_index(play.from)
             .expect("The from square must always be occupied");
@@ -1955,19 +1953,21 @@ impl Position {
             self.fifty_move_rule = 0;
             self.lift_or_drop::<false>(play.to, capture, opposing_color);
             self.shift(play.from, play.to, from_piece, color);
-            self.net.captured(
+            self.net.step(
                 parent,
-                eval::row(play.from, from_piece, color),
-                eval::row(play.to, from_piece, color),
-                eval::row(play.to, capture, opposing_color),
+                [(play.to, from_piece, color)],
+                [
+                    (play.from, from_piece, color),
+                    (play.to, capture, opposing_color),
+                ],
             );
             from_piece
         } else {
             self.shift(play.from, play.to, from_piece, color);
-            self.net.moved(
+            self.net.step(
                 parent,
-                eval::row(play.from, from_piece, color),
-                eval::row(play.to, from_piece, color),
+                [(play.to, from_piece, color)],
+                [(play.from, from_piece, color)],
             );
             from_piece
         };
@@ -2046,14 +2046,14 @@ impl Position {
         if play.en_passant {
             let square = behind(play.to, color);
             self.lift_or_drop::<false>(square, Piece::Pawn, !color);
-            taken = Some(eval::row(square, Piece::Pawn, !color));
+            taken = Some((square, Piece::Pawn, !color));
         } else if let Some(capture) = play.capture {
             // a capturing promotion, a pawn's move, so the fifty move
             // counter is already zero
             self.lift_or_drop::<false>(play.to, capture, !color);
-            taken = Some(eval::row(play.to, capture, !color));
+            taken = Some((play.to, capture, !color));
         }
-        let left = eval::row(play.from, from_piece, color);
+        let left = (play.from, from_piece, color);
         let landed = match play.promote {
             // a promotion is not a relocation: the material and the phase
             // both change
@@ -2067,7 +2067,7 @@ impl Position {
                 from_piece
             }
         };
-        let arrived = eval::row(play.to, landed, color);
+        let arrived = (play.to, landed, color);
         if play.castle {
             let (from, to) = match play.to {
                 C1 => (A1, D1),
@@ -2077,15 +2077,15 @@ impl Position {
                 _ => unreachable!(),
             };
             self.shift(from, to, Piece::Rook, color);
-            let rook = [
-                eval::row(from, Piece::Rook, color),
-                eval::row(to, Piece::Rook, color),
-            ];
-            self.net.castled(parent, [left, arrived], rook);
+            self.net.step(
+                parent,
+                [arrived, (to, Piece::Rook, color)],
+                [left, (from, Piece::Rook, color)],
+            );
         } else if let Some(taken) = taken {
-            self.net.captured(parent, left, arrived, taken);
+            self.net.step(parent, [arrived], [left, taken]);
         } else {
-            self.net.moved(parent, left, arrived);
+            self.net.step(parent, [arrived], [left]);
         }
         landed
     }
@@ -2609,7 +2609,7 @@ impl Position {
         let row = eval::row(index, piece, color);
         self.key ^= row.key;
         self.eval.count::<true>(row, piece);
-        self.net.count(row);
+        self.net.count((index, piece, color));
         self.place_bare::<true>(index, piece, color);
     }
 
