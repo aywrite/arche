@@ -1943,6 +1943,8 @@ impl AlphaBeta {
     /// The move that cut this node off and the moves the node searched
     /// before it, offered to the quiet memories. Called with the move
     /// unmade, so the board says which side played it and the node's ply.
+    // pinned for the two copies of the node (`AlphaBeta::alpha_beta`)
+    #[inline(always)]
     fn remember_cutoff<'a>(
         &mut self,
         m: &Play,
@@ -2326,6 +2328,8 @@ impl AlphaBeta {
     // two arguments past clippy's limit: the root bounds and the evaluation
     // handed back to the loop.
     #[allow(clippy::too_many_arguments)]
+    // pinned for the two copies of the node (`AlphaBeta::alpha_beta`)
+    #[inline(always)]
     fn shortcuts(
         &mut self,
         alpha: Score,
@@ -2756,6 +2760,8 @@ impl AlphaBeta {
     /// nothing when the move was not legal here. `extension` is the plies
     /// the singular test added to this move alone; the rest of the node,
     /// its stores included, keeps the node's depth.
+    // pinned for the two copies of the node (`AlphaBeta::alpha_beta`)
+    #[inline(always)]
     fn search_table_move(
         &mut self,
         tt: Play,
@@ -2801,6 +2807,8 @@ impl AlphaBeta {
     /// score the node answers with. `depth` is the node's, check extension
     /// included, and the excluded search of a node in check extends itself
     /// again, so there it runs a ply over the half.
+    // pinned for the two copies of the node (`AlphaBeta::alpha_beta`)
+    #[inline(always)]
     fn table_move_is_singular(
         &mut self,
         tt: Play,
@@ -2815,12 +2823,15 @@ impl AlphaBeta {
             return Ok(false);
         }
         self.singular.asked += 1;
-        let Some(floor) = floor.filter(|floor| {
-            floor.play == tt
-                && depth.saturating_sub(floor.depth) <= SINGULAR_ENTRY_SLACK
-                && !is_mate(floor.score)
-        }) else {
-            return Ok(false);
+        let floor = match floor {
+            Some(floor)
+                if floor.play == tt
+                    && depth.saturating_sub(floor.depth) <= SINGULAR_ENTRY_SLACK
+                    && !is_mate(floor.score) =>
+            {
+                floor
+            }
+            _ => return Ok(false),
         };
         self.singular.tested += 1;
         // a floor just under the mate threshold puts the window inside the
@@ -3070,6 +3081,8 @@ impl AlphaBeta {
     /// `excluded` is a node searching itself again without one move. It runs
     /// shallower at the same ply, whose entry the node wrote and its other
     /// children read, so a debug build leaves no mark there.
+    // pinned for the two copies of the node (`AlphaBeta::alpha_beta`)
+    #[inline(always)]
     fn improving(
         &mut self,
         depth: u8,
@@ -3095,15 +3108,16 @@ impl AlphaBeta {
         };
         *eval = Some(now);
         self.static_evals[ply] = now;
-        [2, 4]
-            .into_iter()
-            .filter_map(|back| ply.checked_sub(back))
-            .map(|ply| self.static_evals[ply])
-            .inspect(|&then| {
+        for back in [2, 4] {
+            if let Some(ply) = ply.checked_sub(back) {
+                let then = self.static_evals[ply];
                 debug_assert_ne!(then, UNWRITTEN_EVAL, "the flag read an entry no node wrote");
-            })
-            .find(|&then| then != NO_EVAL)
-            .is_none_or(|then| now > then)
+                if then != NO_EVAL {
+                    return now > then;
+                }
+            }
+        }
+        true
     }
 
     /// What answers a node under the root before anything is searched: the
@@ -3230,7 +3244,67 @@ impl AlphaBeta {
     /// which only the singular test passes: such a node takes no cutoff
     /// from its entry, passes no null move, asks no singular test of its
     /// own and stores nothing.
+    ///
+    /// The body (`full_width`) is compiled twice, once for each answer to
+    /// whether a move is excluded, and this picks between the two where it
+    /// is called: every caller but the singular test passes none, and its
+    /// copy holds no test of the excluded move. With two callers the
+    /// compiler stops inlining the helpers it inlined into the one node, so
+    /// `shortcuts`, `improving`, `search_table_move`,
+    /// `table_move_is_singular`, `remember_cutoff`, the board's
+    /// `is_pseudo_legal` and `evasions_into`, `Shallow::skips` and
+    /// `decide_admitted` are pinned inline and `Shallow::under_alpha` out of
+    /// line, each as it was compiled with one. Unpinned, the two copies ran
+    /// 1% more instructions than the one.
+    #[inline(always)]
     fn alpha_beta(
+        &mut self,
+        alpha: Score,
+        beta: Score,
+        depth: u8,
+        can_null: bool,
+        root_bounds: RootBounds,
+        excluded: Option<Play>,
+    ) -> Result<Value, Aborted> {
+        match excluded {
+            None => self.alpha_beta_whole(alpha, beta, depth, can_null, root_bounds),
+            Some(play) => self.alpha_beta_without(alpha, beta, depth, can_null, root_bounds, play),
+        }
+    }
+
+    /// The node with no move excluded: all but a few thousand entries in a
+    /// hundred searches.
+    #[inline(never)]
+    fn alpha_beta_whole(
+        &mut self,
+        alpha: Score,
+        beta: Score,
+        depth: u8,
+        can_null: bool,
+        root_bounds: RootBounds,
+    ) -> Result<Value, Aborted> {
+        self.full_width(alpha, beta, depth, can_null, root_bounds, None)
+    }
+
+    /// The node searched without `excluded`, for the singular test.
+    #[cold]
+    #[inline(never)]
+    fn alpha_beta_without(
+        &mut self,
+        alpha: Score,
+        beta: Score,
+        depth: u8,
+        can_null: bool,
+        root_bounds: RootBounds,
+        excluded: Play,
+    ) -> Result<Value, Aborted> {
+        self.full_width(alpha, beta, depth, can_null, root_bounds, Some(excluded))
+    }
+
+    /// The node's body, inlined into `alpha_beta_whole` and
+    /// `alpha_beta_without`.
+    #[inline(always)]
+    fn full_width(
         &mut self,
         alpha: Score,
         beta: Score,
@@ -3314,9 +3388,10 @@ impl AlphaBeta {
         // what the node's stores carry into the table
         let static_eval = eval.unwrap_or(NO_EVAL);
 
-        let table_move = pv_play
-            .filter(|tt| Some(*tt) != excluded)
-            .filter(|tt| self.board.is_pseudo_legal(tt));
+        let table_move = match pv_play {
+            Some(tt) if Some(tt) != excluded && self.board.is_pseudo_legal(&tt) => Some(tt),
+            _ => None,
+        };
         let mut node = Node::open(
             depth,
             in_check,

@@ -778,6 +778,8 @@ impl Position {
     /// at every node of a race to queen, and an en passant capture because
     /// its check is a square compare. This is also `make_move`'s
     /// precondition: keep it stated over the move and the position alone.
+    // pinned for the two copies of the node (`AlphaBeta::alpha_beta`)
+    #[inline(always)]
     pub fn is_pseudo_legal(&self, m: &Play) -> bool {
         if m.castle {
             return false;
@@ -892,7 +894,8 @@ impl Position {
     }
 
     /// `evasions` into an empty list, returning how many captures lead it.
-    #[inline]
+    // pinned for the two copies of the node (`AlphaBeta::alpha_beta`)
+    #[inline(always)]
     pub(crate) fn evasions_into(&self, moves: &mut MoveList) -> usize {
         if self.in_check() {
             self.generate::<false, true>(moves)

@@ -418,7 +418,8 @@ impl Shallow {
     /// margin, so a move the count drops needs no evaluation, and
     /// `survives_shallow` last, since its slider probes cost more than
     /// everything before them.
-    #[inline]
+    // pinned for the two copies of the node (`AlphaBeta::alpha_beta`)
+    #[inline(always)]
     fn skips(
         &mut self,
         search: &Search,
@@ -446,7 +447,8 @@ impl Shallow {
             && (searched >= self.count || self.under_alpha(search, eval, node.answer.alpha))
     }
 
-    #[inline]
+    // pinned for the two copies of the node (`AlphaBeta::alpha_beta`)
+    #[inline(never)]
     fn under_alpha(&mut self, search: &Search, eval: &mut Option<Score>, alpha: Score) -> bool {
         match self.under {
             Under::Held => true,
@@ -580,6 +582,8 @@ impl Admission {
 ///
 /// The ply for a node that is not improving is the node's and not the
 /// move's, so every scout takes it, a losing capture's and a check's too.
+// pinned for the two copies of the node (`AlphaBeta::alpha_beta`)
+#[inline(always)]
 pub(crate) fn decide_admitted(
     search: &Search,
     node: &Node,
