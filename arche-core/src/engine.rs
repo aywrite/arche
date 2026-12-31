@@ -140,6 +140,23 @@ fn null_move_reduction(config: SearchConfig, depth: u8, eval_beta: Score) -> u8 
     grown.min(depth - 1)
 }
 
+/// The list without the move a node is searched without, and the count of
+/// captures that lead it. The moves behind it close up in their order, and
+/// the order reads nothing of a move's place among the others, so the rest
+/// are ordered as they were with it there. Out of line: a few thousand
+/// nodes in a hundred searches have such a move.
+#[cold]
+#[inline(never)]
+fn leave_out(moves: &mut MoveList, captures: usize, excluded: Play) -> usize {
+    match moves.iter().position(|m| *m == excluded) {
+        Some(at) => {
+            moves.remove(at);
+            captures - usize::from(at < captures)
+        }
+        None => captures,
+    }
+}
+
 /// The moves a node searched before place `i`, not the whole list: the
 /// history marks down what the node asked and got nothing from.
 fn tried_before<'a>(
@@ -316,10 +333,11 @@ pub(crate) struct Node {
     pub(crate) tt: census::Table,
     /// The node count on entry, which prices what the node cost.
     entered_at: u64,
-    /// The move the node is searched without, or none: a node asking
+    /// Whether the node is searched without one of its moves: a node asking
     /// whether its table move is singular searches itself again with that
     /// move left out, and that search stores nothing under the node's key.
-    excluded: Option<Play>,
+    /// The move itself is taken out of the list before the loop.
+    excluded: bool,
     pub(crate) answer: FailSoft,
 }
 
@@ -332,7 +350,7 @@ impl Node {
         ply: Option<usize>,
         tt: census::Table,
         entered_at: u64,
-        excluded: Option<Play>,
+        excluded: bool,
         answer: FailSoft,
     ) -> Self {
         Self {
@@ -2701,7 +2719,7 @@ impl AlphaBeta {
     ) -> Value {
         self.remember_cutoff(m, tried, node.depth);
         let value = node.answer.taint.stamp(score);
-        if node.excluded.is_none() {
+        if !node.excluded {
             self.store_cutoff(m, value, node.depth, static_eval);
         }
         value
@@ -2762,10 +2780,10 @@ impl AlphaBeta {
         tt: Play,
         floor: Option<Floor>,
         depth: u8,
-        excluded: Option<Play>,
+        excluded: bool,
     ) -> Result<bool, Aborted> {
         if !self.config.singular_extensions
-            || excluded.is_some()
+            || excluded
             || !(SINGULAR_MIN_DEPTH..MAX_PLY).contains(&depth)
         {
             return Ok(false);
@@ -3219,12 +3237,13 @@ impl AlphaBeta {
             self.memory_ply(),
             census::Table::of(pv_play.is_some(), table_move.is_some()),
             entered_at,
-            excluded,
+            excluded.is_some(),
             FailSoft::open(alpha, beta, root_bounds, taint),
         );
         node.improving = improving;
         if let Some(tt) = table_move {
-            let extension = u8::from(self.table_move_is_singular(tt, floor, depth, excluded)?);
+            let extension =
+                u8::from(self.table_move_is_singular(tt, floor, depth, excluded.is_some())?);
             if let Some(value) = self.search_table_move(tt, &mut node, static_eval, extension)? {
                 return Ok(value);
             }
@@ -3232,11 +3251,16 @@ impl AlphaBeta {
         let tt_searched = node.answer.searched > 0;
 
         let mut moves = MoveList::new();
-        let captures = if in_check {
+        let mut captures = if in_check {
             self.board.evasions_into(&mut moves)
         } else {
             self.board.generate_moves_into(&mut moves)
         };
+        // the excluded move leaves the list here, so no place of the loops
+        // asks after it
+        if let Some(excluded) = excluded {
+            captures = leave_out(&mut moves, captures, excluded);
+        }
         let ordered = self.ordering.order_split(
             &self.board,
             &mut moves,
@@ -3271,7 +3295,7 @@ impl AlphaBeta {
                 }
                 let m = &moves[i];
                 // the table's place holds a move that was not legal here
-                if tt_at == Some(i) || Some(*m) == excluded {
+                if tt_at == Some(i) {
                     continue;
                 }
                 let Some(value) = self.search_child(
@@ -3317,9 +3341,6 @@ impl AlphaBeta {
                     if tt_searched {
                         made.mark(i);
                     }
-                    continue;
-                }
-                if Some(*m) == excluded {
                     continue;
                 }
                 // the losing captures end the list, behind the quiet run

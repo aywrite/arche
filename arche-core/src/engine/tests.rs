@@ -3898,7 +3898,7 @@ mod cutoffs {
             ply,
             tt,
             entered_at,
-            None,
+            false,
             FailSoft::open(alpha, beta, RootBounds::Neither, Taint::default()),
         );
         node.answer.searched = searched;
@@ -4139,7 +4139,7 @@ mod reductions {
             ply,
             Table::Miss,
             0,
-            None,
+            false,
             FailSoft::open(0, 1, RootBounds::Neither, Taint::default()),
         );
         node.answer.searched = searched;
@@ -4298,7 +4298,7 @@ mod reductions {
             Some(0),
             Table::Miss,
             e.nodes,
-            None,
+            false,
             FailSoft::open(-50, 60, RootBounds::Neither, Taint::default()),
         );
         node.answer.absorb(&raiser, Value::clean(10));
@@ -4358,7 +4358,7 @@ mod reductions {
             Some(0),
             Table::Miss,
             0,
-            None,
+            false,
             FailSoft::open(0, 1, RootBounds::Neither, Taint::default()),
         );
         let mut rules = late_move::Rules::new(&e.deciding(), &node, None);
@@ -4597,7 +4597,9 @@ mod fail_soft {
 mod node {
     use crate::board::{MoveList, play_named};
     use crate::census::Table;
-    use crate::engine::{AlphaBeta, Board, FailSoft, Node, QuietOrder, RootBounds, Score};
+    use crate::engine::{
+        AlphaBeta, Board, FailSoft, Node, QuietOrder, RootBounds, Score, leave_out,
+    };
     use crate::late_move;
     use crate::play::Play;
     use crate::value::Taint;
@@ -4610,9 +4612,37 @@ mod node {
             Some(0),
             Table::Miss,
             0,
-            None,
+            false,
             FailSoft::open(alpha, beta, root_bounds, Taint::default()),
         )
+    }
+
+    /// The move a node is searched without leaves the list with the others
+    /// in their order, and the count of captures that lead the list follows
+    /// it. A move the list does not hold changes nothing.
+    #[test]
+    fn the_excluded_move_leaves_the_list_and_the_rest_keep_their_order() {
+        let board = Board::from_fen("4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1").unwrap();
+        let mut generated = MoveList::new();
+        let captures = board.generate_moves_into(&mut generated);
+        assert_eq!(captures, 1);
+        let take = play_named(&board, "e4d5");
+        let push = play_named(&board, "e4e5");
+        for (excluded, left) in [(take, 0), (push, 1)] {
+            let mut moves = generated.clone();
+            assert_eq!(leave_out(&mut moves, captures, excluded), left);
+            let rest: Vec<Play> = generated
+                .iter()
+                .copied()
+                .filter(|m| *m != excluded)
+                .collect();
+            assert_eq!(&moves[..], &rest[..]);
+        }
+        let mut moves = generated.clone();
+        moves.remove(0);
+        let rest = moves.clone();
+        assert_eq!(leave_out(&mut moves, 0, take), 0);
+        assert_eq!(moves, rest);
     }
 
     /// The searched count is what the reductions read as a move's index:
