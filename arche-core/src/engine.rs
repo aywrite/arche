@@ -120,6 +120,11 @@ const SINGULAR_MARGIN: Score = 2;
 // a floor of six saved a fifth of the nodes this one does.
 const ITERATIVE_REDUCTION_MIN_DEPTH: u8 = 4;
 
+/// What a debug build leaves on the line's stack of static evaluations at a
+/// node under `IMPROVING_MIN_DEPTH`, which writes nothing there. No
+/// evaluation comes near it, and `improving` asserts it never reads one.
+const UNWRITTEN_EVAL: Score = NO_EVAL + 1;
+
 /// How many plies shallower than the node a pass at `depth` is searched.
 /// `eval_beta` is how far the static evaluation stands above beta at the
 /// node, which the pass gate has already found to be at least zero.
@@ -3048,14 +3053,19 @@ impl AlphaBeta {
     /// as a node in check does: the late move reduction reaches no node in
     /// check, and the plain amount is the one to fall back on.
     ///
-    /// Writes the node's evaluation on the line's stack, and computes it
-    /// only from `IMPROVING_MIN_DEPTH` up. A node that deep and out of check
-    /// has a grandparent that deep too, so a shallower node's is never read
-    /// from one that needs it.
+    /// Writes the node's evaluation on the line's stack, and computes it,
+    /// only from `IMPROVING_MIN_DEPTH` up. Under that floor the flag is true
+    /// and the stack is left as it stands. An entry is read by a node at
+    /// the floor or over it, and every node above such a node on its line
+    /// stands at the floor or over it too: a child's depth is under its
+    /// parent's, or level with it where the child is in check, and the one
+    /// move that adds a ply (the singular extension) is made at
+    /// `SINGULAR_MIN_DEPTH` or more. So every entry a node reads was written
+    /// by a node of its own line.
     ///
     /// `excluded` is a node searching itself again without one move. It runs
-    /// shallower at the same ply, so under the floor it leaves the entry the
-    /// node wrote.
+    /// shallower at the same ply, whose entry the node wrote and its other
+    /// children read, so a debug build leaves no mark there.
     fn improving(
         &mut self,
         depth: u8,
@@ -3063,15 +3073,16 @@ impl AlphaBeta {
         excluded: bool,
         eval: &mut Option<Score>,
     ) -> bool {
+        const { assert!(SINGULAR_MIN_DEPTH >= late_move::IMPROVING_MIN_DEPTH) };
+        if depth < late_move::IMPROVING_MIN_DEPTH {
+            if cfg!(debug_assertions) && !excluded {
+                self.static_evals[self.board.line_ply] = UNWRITTEN_EVAL;
+            }
+            return true;
+        }
         let ply = self.board.line_ply;
         if in_check {
             self.static_evals[ply] = NO_EVAL;
-            return true;
-        }
-        if depth < late_move::IMPROVING_MIN_DEPTH {
-            if !excluded {
-                self.static_evals[ply] = eval.unwrap_or(NO_EVAL);
-            }
             return true;
         }
         let now = match *eval {
@@ -3084,6 +3095,9 @@ impl AlphaBeta {
             .into_iter()
             .filter_map(|back| ply.checked_sub(back))
             .map(|ply| self.static_evals[ply])
+            .inspect(|&then| {
+                debug_assert_ne!(then, UNWRITTEN_EVAL, "the flag read an entry no node wrote");
+            })
             .find(|&then| then != NO_EVAL)
             .is_none_or(|then| now > then)
     }

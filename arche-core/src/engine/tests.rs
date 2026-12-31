@@ -451,10 +451,20 @@ mod search {
         // in check there is no evaluation to stand on, and the stale one goes
         assert!(e.improving(DEEP, true, false, &mut Some(50)));
         assert_eq!(e.static_evals[4], NO_EVAL);
-        // under the floor none is computed
+        // under the floor none is computed, and the line's stack is left to
+        // the nodes that can be read from (a debug build marks the entry)
         let mut eval = None;
+        e.static_evals[4] = 50;
         assert!(e.improving(DEEP - 1, false, false, &mut eval));
-        assert_eq!((eval, e.static_evals[4]), (None, NO_EVAL));
+        assert_eq!(eval, None);
+        assert!(e.static_evals[4] == 50 || cfg!(debug_assertions));
+        // in check under the floor too
+        assert!(e.improving(DEEP - 1, true, false, &mut Some(50)));
+        assert_ne!(e.static_evals[4], NO_EVAL);
+        // an excluded search under the floor leaves the node's own entry
+        e.static_evals[4] = 50;
+        assert!(e.improving(DEEP - 1, false, true, &mut eval));
+        assert_eq!(e.static_evals[4], 50);
         // from the floor up it is, and handed back to the node
         e.improving(DEEP, false, false, &mut eval);
         assert_eq!(eval, Some(e.eval()));
