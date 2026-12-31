@@ -121,6 +121,10 @@ static NO_CONTINUATION: [i16; CONTINUATION_BLOCK] = [0; CONTINUATION_BLOCK];
 /// What `line` holds at a ply whose move the table does not key: a pass,
 /// or a search that does not tell the table what it played.
 const NO_PREVIOUS: u16 = u16::MAX;
+/// What a debug build leaves in `line` at a ply whose node wrote nothing
+/// (`played_unread`). No piece and square packs to it, and
+/// `continuation_base` asserts it never reads one.
+const UNWRITTEN: u16 = u16::MAX - 1;
 
 /// What `order` worked out about the list while it keyed it.
 #[derive(Debug, PartialEq, Eq)]
@@ -213,6 +217,18 @@ impl MoveOrdering {
         }
     }
 
+    /// A move made at `ply` by a node under `CONTINUATION_MIN_DEPTH`, which
+    /// writes nothing: `played` would write that there is no move to key
+    /// by, and no child of such a node is deep enough to read the entry.
+    #[inline(always)]
+    pub(crate) fn played_unread(&mut self, ply: usize) {
+        if cfg!(debug_assertions) {
+            if let Some(slot) = self.line.get_mut(ply) {
+                *slot = UNWRITTEN;
+            }
+        }
+    }
+
     /// A pass at `ply`, which leaves the node under it nothing to key by.
     #[inline(always)]
     pub(crate) fn passed(&mut self, ply: usize) {
@@ -230,6 +246,10 @@ impl MoveOrdering {
             return None;
         }
         let previous = *self.line.get(ply.checked_sub(1)?)?;
+        debug_assert_ne!(
+            previous, UNWRITTEN,
+            "a node read an entry its parent did not write"
+        );
         (previous != NO_PREVIOUS).then(|| {
             (color as usize * CONTINUATION_PREVIOUS + usize::from(previous)) * CONTINUATION_BLOCK
         })
