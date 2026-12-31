@@ -13,7 +13,7 @@
 
 mod bishop_knight;
 mod net;
-pub(crate) use net::Net;
+pub(crate) use net::{Net, Standing};
 
 use crate::bitboard::squares;
 #[cfg(test)]
@@ -35,17 +35,14 @@ pub(crate) const TOTAL_PHASE: i32 = 24;
 /// of the search's indirect mispredicts were this dispatch.
 const MATERIAL: [u32; 6] = [100, 310, 320, 500, 900, 10000];
 
-/// Everything a make reads for one piece of one colour on one square, so one
-/// index finds all of it. Indexed as `Zobrist` and `PieceSquareTables` index
-/// their rows; `psqt` is signed from white's side. `Accumulator::recomputed`
-/// and the key recompute read the source tables rather than these rows.
+/// What a make reads for one piece of one colour on one square apart from the
+/// net's weights, so one index finds all of it. Indexed as `Zobrist` and
+/// `PieceSquareTables` index their rows; `psqt` is signed from white's side.
+/// `Accumulator::recomputed` and the key recompute read the source tables
+/// rather than these rows.
 #[derive(Debug, Clone, Copy)]
-#[repr(C, align(32))]
+#[repr(align(16))]
 pub(crate) struct Row {
-    /// The net's input weights as black sees the piece and as white does.
-    /// First, so that they sit on the row's 32 byte boundary and the AVX2
-    /// make adds them straight from memory.
-    pub(crate) net: [[i16; net::WIDTH]; 2],
     pub(crate) psqt: i32,
     /// The piece's material, signed from white's side like `psqt`.
     pub(crate) material: i32,
@@ -59,7 +56,6 @@ const fn rows() -> [Row; 768] {
         psqt: 0,
         material: 0,
         key: 0,
-        net: [[0; net::WIDTH]; 2],
     };
     let mut out = [empty; 768];
     let mut table = 0;
@@ -83,7 +79,6 @@ const fn rows() -> [Row; 768] {
                 Color::White => material,
                 Color::Black => -material,
             };
-            row.net = net::weights(square as u8, piece, color);
             row.key = crate::zobrist::Zobrist::TABLE.piece_key_at(table, square);
             square += 1;
         }
@@ -268,7 +263,7 @@ pub(crate) fn recomputed_net(board: &Position) -> Net {
 }
 
 /// Every piece on the board as the square, the piece and its colour.
-fn pieces_of(board: &Position) -> impl Iterator<Item = (u8, Piece, Color)> + '_ {
+fn pieces_of(board: &Position) -> impl Iterator<Item = Standing> + '_ {
     squares(board.occupied()).filter_map(|index| {
         let (piece, color) = board.get_piece_and_color_index(index)?;
         Some((index, piece, color))

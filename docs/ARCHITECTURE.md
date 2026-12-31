@@ -144,8 +144,8 @@ plus the answer of a small neural net.
     the net's hidden layer beside it, and its unmake steps back to the
     parent's copy, so all the leaf has left to do is the taper and the net's
     output. Material that cannot mate is answered with
-    a hard zero. `ROWS` gathers what a make reads for one piece on one square
-    into one row.
+    a hard zero. `ROWS` gathers what a make reads for one piece on one square,
+    but for the net's weights, into one row.
   - **net.rs**: A small neural net over a piece of one colour on one square,
     added to material and the tables. The position keeps its one hidden
     layer for each side of the board, and the leaf clips, squares and weighs
