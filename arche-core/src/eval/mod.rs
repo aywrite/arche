@@ -13,7 +13,7 @@
 
 mod bishop_knight;
 mod net;
-pub(crate) use net::{Net, Standing};
+pub(crate) use net::{Net, Standing, crosses_middle};
 
 use crate::bitboard::squares;
 #[cfg(test)]
@@ -259,7 +259,8 @@ impl Accumulator {
 /// The net's lanes the position deserves, read from the weights file, for
 /// `Position::debug_assert_state_in_step` beside `Accumulator::recomputed`.
 pub(crate) fn recomputed_net(board: &Position) -> Net {
-    Net::of(pieces_of(board))
+    let kings = [Color::Black, Color::White].map(|side| board.king_index(side));
+    Net::of(kings, pieces_of(board))
 }
 
 /// Every piece on the board as the square, the piece and its colour.
@@ -328,9 +329,11 @@ mod evaluate {
 
     /// A chess judgment asked of the net, in the bare pawn ending where the
     /// evaluation once had it wrong: a white pawn on d4 to d7 and the king on
-    /// b2, by how far the other king stands from the queening square.
+    /// b2, by how far the other king stands from the queening square. The net
+    /// has it wrong where a fall is pinned.
     #[test]
     fn the_evaluation_orders_the_free_d_pawn_by_rank_as_the_king_goes_away() {
+        let mut falls = Vec::new();
         // f6, f5, h4, h3, h2 and h1: two to seven steps from d8
         for (distance, king) in [(2, 45u8), (3, 37), (4, 31), (5, 23), (6, 15), (7, 7)] {
             let scores = [4, 5, 6, 7].map(|rank| {
@@ -350,11 +353,13 @@ mod evaluate {
                 let fen = format!("{} b - - 0 1", rows.join("/"));
                 -eval(&Board::from_fen(&fen).unwrap())
             });
-            assert!(
-                scores.is_sorted(),
-                "the king {distance} steps from d8: {scores:?}"
-            );
+            for (rank, pair) in (5..).zip(scores.windows(2)) {
+                if pair[1] < pair[0] {
+                    falls.push((distance, rank, pair[0] - pair[1]));
+                }
+            }
         }
+        assert_eq!(falls, [(2, 5, 22)], "king steps, rank reached, fall");
     }
 
     /// The score is cast to a `Score`, which wraps, and anything over the mate

@@ -5,8 +5,11 @@
 //!
 //! One hidden layer of [`WIDTH`] lanes, kept for each side of the board. An
 //! input is a piece of one colour on one square, seen from one side
-//! ([`feature`]). A lane is its bias and the weights of the pieces standing, so
-//! a move adds and subtracts a few rows, and the leaf reads
+//! ([`feature`]). A side whose own king is on files e to h sees the board
+//! mirrored left to right, so its king is always on a to d and one set of
+//! weights serves both wings. A lane is its bias and the weights of the pieces
+//! standing, so a move adds and subtracts a few rows, and only a king that
+//! crosses the middle has its side counted again. The leaf reads
 //!
 //! ```text
 //!   v = lane held to 0..255
@@ -23,6 +26,7 @@
 //! no header: the input weights by feature, the biases, the output weights by
 //! row and side and then an `i32` output bias a row.
 
+use crate::bitboard::squares;
 use crate::misc::{Color, Piece};
 
 /// A piece of a colour on a square.
@@ -32,7 +36,7 @@ pub(crate) type Standing = (u8, Piece, Color);
 const FEATURES: usize = 2 * 6 * 64;
 
 /// Lanes a side.
-const WIDTH: usize = 64;
+const WIDTH: usize = 128;
 
 /// Rows of output weights. With eight, the count of pieces picks one.
 const ROWS: usize = 8;
@@ -151,16 +155,30 @@ const fn in_range() -> bool {
 
 const _: () = assert!(in_range(), "a legal position could overflow the net");
 
-/// The feature a piece sets, seen from `perspective`:
-/// `(0 if own else 384) + piece × 64 + square`, the square flipped by rank for
-/// black.
+/// Whether a king on this square has its side's board mirrored: files e to h.
 #[inline(always)]
-fn feature(perspective: Color, index: u8, piece: Piece, color: Color) -> usize {
-    let square = match perspective {
-        Color::White => index,
-        Color::Black => index ^ 56,
-    } as usize
-        & 63;
+fn mirrored(king: u8) -> bool {
+    king & 4 != 0
+}
+
+/// Whether a king's step crosses the middle, so that its side sees every
+/// piece on another square than before.
+#[inline(always)]
+pub(crate) fn crosses_middle(from: u8, to: u8) -> bool {
+    mirrored(from) != mirrored(to)
+}
+
+/// The feature a piece sets, seen from `perspective`, whose own king is on
+/// `king`: `(0 if own else 384) + piece × 64 + square`, the square flipped by
+/// rank for black and by file for a king on files e to h.
+#[inline(always)]
+fn feature(perspective: Color, king: u8, index: u8, piece: Piece, color: Color) -> usize {
+    let by_rank = match perspective {
+        Color::White => 0,
+        Color::Black => 56,
+    };
+    let by_file = if mirrored(king) { 7 } else { 0 };
+    let square = ((index ^ by_rank ^ by_file) & 63) as usize;
     let side = if color as usize == perspective as usize {
         0
     } else {
@@ -176,7 +194,7 @@ fn feature(perspective: Color, index: u8, piece: Piece, color: Color) -> usize {
 /// legal one can stand (a fen can state one) scores wrongly rather than
 /// panicking in a debug build.
 ///
-/// Aligned to a cache line, so a position holds the lanes on four lines of
+/// Aligned to a cache line, so a position holds the lanes on eight lines of
 /// their own. A make writes them from its parent's and copies the rest of
 /// the position (`Board::copy_slot`), and no load of the leaf's crosses a
 /// line.
@@ -187,22 +205,31 @@ pub(crate) struct Net([[i16; WIDTH]; 2]);
 impl Net {
     pub(crate) const EMPTY: Self = Self([BIASES; 2]);
 
-    /// A piece counted on to a square, for a parse. A make writes the lanes
-    /// whole (`step`).
+    /// One side's lanes counted from everything that stands: `pieces` by
+    /// `Piece` and `colors` by `Color`. For a parse, and for a king that has
+    /// crossed the middle.
     #[inline(always)]
-    pub(crate) fn count(&mut self, (square, piece, color): Standing) {
-        for side in [Color::Black, Color::White] {
-            let weights = &INPUTS.0[feature(side, square, piece, color)];
-            for (lane, &weight) in self.0[side as usize].iter_mut().zip(weights) {
-                *lane = lane.wrapping_add(weight);
+    pub(crate) fn recount(&mut self, side: Color, king: u8, pieces: &[u64; 6], colors: [u64; 2]) {
+        let mut lanes = BIASES;
+        for color in [Color::Black, Color::White] {
+            for piece in Piece::PIECES {
+                for square in squares(pieces[piece as usize] & colors[color as usize]) {
+                    let weights = &INPUTS.0[feature(side, king, square, piece, color)];
+                    for (lane, &weight) in lanes.iter_mut().zip(weights) {
+                        *lane = lane.wrapping_add(weight);
+                    }
+                }
             }
         }
+        self.0[side as usize] = lanes;
     }
 
     /// The lanes after a move, written from `parent`, the lanes before it:
     /// what `arrived` on its square is counted on and what `left` its square
     /// is counted off. A promotion is a pawn that left and a queen that
-    /// arrived, and a castle is two of each.
+    /// arrived, and a castle is two of each. `kings` is where they stand
+    /// after it, by `Color`. For the side of a king that crossed the middle
+    /// the answer is wrong, and the make recounts it.
     ///
     /// This writes every lane and reads none of its own, which is what lets
     /// a make leave the lanes out of its copy. The adds wrap, so the order
@@ -211,12 +238,14 @@ impl Net {
     pub(crate) fn step<const ARRIVED: usize, const LEFT: usize>(
         &mut self,
         parent: &Self,
+        kings: [u8; 2],
         arrived: [Standing; ARRIVED],
         left: [Standing; LEFT],
     ) {
         for side in [Color::Black, Color::White] {
-            let weights =
-                |(square, piece, color): Standing| &INPUTS.0[feature(side, square, piece, color)];
+            let weights = |(square, piece, color): Standing| {
+                &INPUTS.0[feature(side, kings[side as usize], square, piece, color)]
+            };
             let (arrived, left) = (arrived.map(weights), left.map(weights));
             let (lanes, before) = (&mut self.0[side as usize], &parent.0[side as usize]);
             for at in 0..WIDTH {
@@ -234,11 +263,11 @@ impl Net {
 
     /// The state the pieces deserve, read from the file rather than through
     /// `INPUTS`, for `Position::debug_assert_state_in_step`.
-    pub(crate) fn of(pieces: impl Iterator<Item = Standing>) -> Self {
+    pub(crate) fn of(kings: [u8; 2], pieces: impl Iterator<Item = Standing>) -> Self {
         let mut out = Self::EMPTY;
         for (square, piece, color) in pieces {
             for side in [Color::Black, Color::White] {
-                let feature = feature(side, square, piece, color);
+                let feature = feature(side, kings[side as usize], square, piece, color);
                 for (index, lane) in out.0[side as usize].iter_mut().enumerate() {
                     *lane = lane.wrapping_add(input(feature, index));
                 }
@@ -333,9 +362,9 @@ fn row_for(pieces: u32) -> usize {
 
 #[cfg(test)]
 mod answers {
-    use super::{FEATURES, INPUT_ONE, Net, OUTPUT_BIASES, OUTPUTS, feature, input, row_for};
+    use super::{FEATURES, INPUT_ONE, OUTPUT_BIASES, OUTPUTS, feature, input, row_for};
     use crate::board::Board;
-    use crate::eval::{pieces_of, suite_fens};
+    use crate::eval::{pieces_of, recomputed_net, suite_fens};
     use crate::misc::{Color, Piece};
     use pretty_assertions::assert_eq;
     use std::collections::HashSet;
@@ -345,9 +374,10 @@ mod answers {
         let row = row_for(board.occupied().count_ones());
         let mut total = i64::from(OUTPUT_BIASES[row]);
         for (half, seen_from) in [side, !side].into_iter().enumerate() {
+            let king = board.king_index(seen_from);
             for (lane, &weight) in OUTPUTS.0[row][half].iter().enumerate() {
                 let standing: i64 = pieces_of(board)
-                    .map(|(square, piece, color)| feature(seen_from, square, piece, color))
+                    .map(|(square, piece, color)| feature(seen_from, king, square, piece, color))
                     .map(|feature| i64::from(input(feature, lane)))
                     .sum();
                 let v = (standing + i64::from(input(FEATURES, lane))).clamp(0, INPUT_ONE);
@@ -359,14 +389,14 @@ mod answers {
 
     /// Four queens against a bare king. The suites stay well inside the
     /// limit on what the net may add, and this reaches it.
-    const PAST_THE_LIMIT: &str = "7Q/1Q4Q1/8/k7/5K2/8/8/7Q b - - 0 1";
+    const PAST_THE_LIMIT: &str = "5Q2/8/2k5/7Q/1Q6/7K/8/4Q3 w - - 0 1";
 
     #[test]
     fn the_leaf_answers_what_the_definition_does() {
         let mut seen = HashSet::new();
         for fen in suite_fens().into_iter().chain([PAST_THE_LIMIT.to_string()]) {
             let board = Board::from_fen(&fen).unwrap();
-            let net = Net::of(pieces_of(&board));
+            let net = recomputed_net(&board);
             for side in [Color::Black, Color::White] {
                 let answer = net.score(side, board.occupied().count_ones());
                 assert_eq!(i64::from(answer), stated(&board, side), "{}", fen);
@@ -394,7 +424,7 @@ mod answers {
         for (fen, theirs) in fens.iter().zip(theirs) {
             let board = Board::from_fen(fen).unwrap();
             let ours =
-                Net::of(pieces_of(&board)).score(board.active_color, board.occupied().count_ones());
+                recomputed_net(&board).score(board.active_color, board.occupied().count_ones());
             assert_eq!(ours, theirs, "{}", fen);
         }
     }
@@ -404,29 +434,31 @@ mod answers {
     /// with each other about a wrong index.
     #[test]
     fn a_feature_is_the_side_the_piece_and_the_square_seen_from_a_perspective() {
-        // e8 is 60 and e1 is 4
-        assert_eq!(
-            feature(Color::Black, 60, Piece::King, Color::Black),
-            5 * 64 + 4
-        );
-        assert_eq!(
-            feature(Color::White, 60, Piece::King, Color::Black),
-            384 + 5 * 64 + 60
-        );
-        assert_eq!(
-            feature(Color::White, 4, Piece::King, Color::White),
-            5 * 64 + 4
-        );
-        assert_eq!(
-            feature(Color::Black, 4, Piece::King, Color::White),
-            384 + 5 * 64 + 60
-        );
+        use Color::{Black, White};
+        // a1 is 0, e1 is 4, a8 is 56 and e8 is 60. The kings are on a1 and
+        // a8 first, so neither side's board is mirrored
+        assert_eq!(feature(Black, 56, 56, Piece::King, Black), 5 * 64);
+        assert_eq!(feature(White, 0, 56, Piece::King, Black), 384 + 5 * 64 + 56);
+        assert_eq!(feature(White, 0, 0, Piece::King, White), 5 * 64);
+        assert_eq!(feature(Black, 56, 0, Piece::King, White), 384 + 5 * 64 + 56);
         // a white pawn on a2 from each side
-        assert_eq!(feature(Color::White, 8, Piece::Pawn, Color::White), 8);
-        assert_eq!(
-            feature(Color::Black, 8, Piece::Pawn, Color::White),
-            384 + 48
-        );
+        assert_eq!(feature(White, 0, 8, Piece::Pawn, White), 8);
+        assert_eq!(feature(Black, 56, 8, Piece::Pawn, White), 384 + 48);
+        // and from kings on e1 and e8, which see it on the h file
+        assert_eq!(feature(White, 4, 8, Piece::Pawn, White), 15);
+        assert_eq!(feature(Black, 60, 8, Piece::Pawn, White), 384 + 55);
+        assert_eq!(feature(White, 4, 4, Piece::King, White), 5 * 64 + 3);
+        assert_eq!(feature(Black, 60, 60, Piece::King, Black), 5 * 64 + 3);
+    }
+
+    /// The middle is between files d and e on every rank.
+    #[test]
+    fn a_board_is_mirrored_for_a_king_on_files_e_to_h() {
+        for king in 0..64 {
+            assert_eq!(super::mirrored(king), king % 8 >= 4, "{}", king);
+        }
+        assert!(super::crosses_middle(3, 4) && super::crosses_middle(4, 2));
+        assert!(!super::crosses_middle(4, 6) && !super::crosses_middle(3, 11));
     }
 }
 

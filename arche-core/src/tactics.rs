@@ -89,13 +89,13 @@ pub struct AcceptedLoss {
 pub const ACCEPTED_LOSSES: &[AcceptedLoss] = &[
     AcceptedLoss {
         id: "WAC.242",
-        why: "depth six answers b2b4 at 114 and the rook to the seventh \
-              comes back at depth nine at 588",
+        why: "depth six answers b1a2 at 90 and the rook to the seventh \
+              comes back at depth nine at 606",
         until: "0.6.0",
     },
     AcceptedLoss {
         id: "WAC.266",
-        why: "depth six answers f2g3 at -26 and depth eight answers h8h2 \
+        why: "depth six answers f2g3 at -14 and depth nine answers h8h2 \
               with a mate in six",
         until: "0.6.0",
     },

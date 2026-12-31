@@ -45,8 +45,8 @@ const _: () = assert!(MAX_PLY < u8::MAX);
 // it: from sixty to a hundred and twenty the count runs between 4.9 and 9.3
 // million nodes and not in order (at cc5508b). The figure is held above the
 // margin at which a mate in two is lost. With this shortcut alone on the
-// reference that mate is lost at depth three at forty two, and found from
-// forty three up, which
+// reference that mate is lost at depth three at forty three or less and again
+// from seventy to seventy two, and found from seventy three up, which
 // the_reverse_futility_margin_keeps_the_depth_three_mate pins. A new
 // evaluation moves that boundary, so re-measure it with one. docs/ROADMAP.md
 // has the shadow lane's reading.
@@ -83,8 +83,8 @@ const NULL_MOVE_EVAL_CAP: u8 = 3;
 const DELTA_MARGIN: Score = 200;
 // The same when the captured piece is a queen. The 140 is what a pair term the
 // evaluation once had priced her at above her material. With the net in its
-// place 20 of the suites' 164 queen captures gain more than her margin allows,
-// and no other capture that `DELTA_MARGIN` covers gains more than 180 past it.
+// place 38 of the suites' 164 queen captures gain more than her margin allows,
+// and no other capture that `DELTA_MARGIN` covers gains more than 256 past it.
 // Wider margins were played against the net and rejected (docs/ROADMAP.md).
 const QUEEN_DELTA_MARGIN: Score = DELTA_MARGIN + 140;
 // How far either side of the previous iteration's score the root opens.

@@ -20,3 +20,10 @@
 # replacing it, which matters if it says `target-cpu=native`.
 [target.'cfg(target_arch = "x86_64")']
 rustflags = ["-C", "target-cpu=x86-64-v2"]
+
+# The stack of a thread that asks for none, which is what a test runs on. A
+# board is 182 kilobytes and some tests hold several by value, which can take
+# more than the two megabytes such a thread is given. It is what the engine's
+# own thread asks for (`STACK_BYTES` in src/main.rs), and only cargo sets it.
+[env]
+RUST_MIN_STACK = "8388608"

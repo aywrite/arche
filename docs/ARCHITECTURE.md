@@ -29,13 +29,13 @@ plus the answer of a small neural net.
   state that could be recomputed from them but would be too slow to: an array
   of what stands on each square, the zobrist key, the evaluation's running
   totals (material, the piece square score and the net's hidden layer), the
-  pieces giving check and each side's king square. That is the position, 448
+  pieces giving check and each side's king square. That is the position, 704
   bytes, and the board is a stack of 256 of them by ply with a ring of the keys
   before each (read by the repetition rule). A make copies the current position
   into the next slot and plays the move there, placing every piece through one
   function that keeps the derived state in sync; the unmake steps the ply back.
-  The copy leaves out the net's hidden layer, which is 256 of the 448 bytes:
-  the make writes the child's from the parent's and the rows of the move. The
+  The copy leaves out the net's hidden layer, which is 512 of the 704 bytes:
+  the make writes the child's from the parent's and the pieces of the move. The
   make is compiled twice, once for AVX2, and asks the processor which to run.
   Debug builds recompute the derived state from scratch after every make and
   unmake and assert it matches, so a bug in an incremental update fails tests
@@ -141,13 +141,15 @@ plus the answer of a small neural net.
   - **mod.rs**: The material values, the phase weights the taper is read at,
     the accumulator, and the sum the search asks for. The board's make tells
     the accumulator about every piece placed, removed and moved and writes
-    the net's hidden layer beside it, and its unmake steps back to the
+    the net's hidden layer beside it (counting a side again from every piece
+    when its king crosses the middle), and its unmake steps back to the
     parent's copy, so all the leaf has left to do is the taper and the net's
     output. Material that cannot mate is answered with
     a hard zero. `ROWS` gathers what a make reads for one piece on one square,
     but for the net's weights, into one row.
   - **net.rs**: A small neural net over a piece of one colour on one square,
-    added to material and the tables. The position keeps its one hidden
+    added to material and the tables. A side whose king is on files e to h
+    sees the board mirrored left to right. The position keeps the one hidden
     layer for each side of the board, and the leaf clips, squares and weighs
     it. The weights are `net.bin`, trained outside the repository on the
     engine's own games, and `net_answers.txt` is what the trainer's own

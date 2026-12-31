@@ -199,7 +199,7 @@ const _: () = assert!(STACK_PLIES > crate::engine::MAX_PLY as usize + 1);
 const POSITION_LANES: usize = std::mem::size_of::<Position>() / 16;
 // the size is stated in the docs, and a board is a stack of these, so one that
 // grows is a thing to notice
-const _: () = assert!(std::mem::size_of::<Position>() == 448);
+const _: () = assert!(std::mem::size_of::<Position>() == 704);
 // Where the net's lanes sit among the slot's 16 byte lanes. A make copies
 // the lanes either side of them and writes these itself.
 const NET_FIRST: usize = std::mem::offset_of!(Position, net) / 16;
@@ -534,7 +534,7 @@ impl fmt::Display for Unplayable {
     }
 }
 
-/// One position, 448 bytes aligned to a cache line: what `Board` holds a
+/// One position, 704 bytes aligned to a cache line: what `Board` holds a
 /// slot of for each ply, and what the evaluation and the ordering read.
 ///
 /// `squares`, `king_squares`, `key`, `eval`, `net` and `checkers` restate
@@ -589,7 +589,7 @@ pub struct Position {
     pub(crate) key: u64,
 }
 
-/// The position stack with the keys before it, about 117 kilobytes. The
+/// The position stack with the keys before it, about 182 kilobytes. The
 /// current position is the slot at the ply, which the board derefs to; a make
 /// copies it into the next slot and plays the move there, and the unmake
 /// steps the ply back. The search makes and unmakes moves on the one board,
@@ -1789,7 +1789,7 @@ impl Board {
 
     /// A copy of the board that holds the current position and the keys
     /// before it, and none of the positions below it. A whole clone copies
-    /// the stack, 115 KB, where this copies 448 bytes and the keys, and
+    /// the stack, 180 KB, where this copies 704 bytes and the keys, and
     /// allocates rather than moving a board through the stack.
     pub(crate) fn detached(&self) -> Detached {
         let mut board = Box::<Board>::new_uninit();
@@ -1812,8 +1812,8 @@ impl Board {
     /// `memmove`, since the compiler cannot tell the two slots apart.
     ///
     /// Without `NET` the net's lanes are left out, for a make, which writes
-    /// them from the parent's (`play_in_place`). They are 256 of the slot's
-    /// 448 bytes. `WIDE` takes the lanes in pairs, 32 bytes at a time, and
+    /// them from the parent's (`play_in_place`). They are 512 of the slot's
+    /// 704 bytes. `WIDE` takes the lanes in pairs, 32 bytes at a time, and
     /// is for a caller compiled for AVX2.
     #[inline(always)]
     fn copy_slot<const NET: bool, const WIDE: bool>(&mut self, from: usize, to: usize) {
@@ -1955,6 +1955,7 @@ impl Position {
             self.shift(play.from, play.to, from_piece, color);
             self.net.step(
                 parent,
+                self.king_squares,
                 [(play.to, from_piece, color)],
                 [
                     (play.from, from_piece, color),
@@ -1966,11 +1967,16 @@ impl Position {
             self.shift(play.from, play.to, from_piece, color);
             self.net.step(
                 parent,
+                self.king_squares,
                 [(play.to, from_piece, color)],
                 [(play.from, from_piece, color)],
             );
             from_piece
         };
+
+        if from_piece == Piece::King && eval::crosses_middle(play.from, play.to) {
+            self.recount_net(color);
+        }
 
         let king_index = self.king_index(self.active_color);
         // A move can only expose its own king when there was a check to walk
@@ -2079,15 +2085,26 @@ impl Position {
             self.shift(from, to, Piece::Rook, color);
             self.net.step(
                 parent,
+                self.king_squares,
                 [arrived, (to, Piece::Rook, color)],
                 [left, (from, Piece::Rook, color)],
             );
         } else if let Some(taken) = taken {
-            self.net.step(parent, [arrived], [left, taken]);
+            self.net
+                .step(parent, self.king_squares, [arrived], [left, taken]);
         } else {
-            self.net.step(parent, [arrived], [left]);
+            self.net.step(parent, self.king_squares, [arrived], [left]);
         }
         landed
+    }
+
+    /// One side's lanes counted from every piece, once its king stands where
+    /// it is going to.
+    #[inline(always)]
+    fn recount_net(&mut self, side: Color) {
+        let king = self.king_squares[side as usize];
+        let colors = [self.black, self.white];
+        self.net.recount(side, king, &self.pieces, colors);
     }
 
     /// Move a piece on the boards and `squares` alone. Its caller,
@@ -2601,7 +2618,8 @@ impl Position {
     }
 
     /// Put a piece on a square, with the position key and the evaluation's
-    /// accumulator following it on.
+    /// accumulator following it on. The net's lanes wait for the kings, and
+    /// the parse counts them at its end.
     #[inline]
     fn set_piece_index(&mut self, index: u8, piece: Piece, color: Color) {
         debug_assert!(!self.black.is_bit_set(index));
@@ -2609,7 +2627,6 @@ impl Position {
         let row = eval::row(index, piece, color);
         self.key ^= row.key;
         self.eval.count::<true>(row, piece);
-        self.net.count((index, piece, color));
         self.place_bare::<true>(index, piece, color);
     }
 
@@ -2862,6 +2879,8 @@ impl Board {
                 board.en_passant = None;
             }
         }
+        board.recount_net(Color::Black);
+        board.recount_net(Color::White);
         board.eval.seed_material(board.material_value());
         board.checkers = board.recompute_checkers();
         board.debug_assert_state_in_step();
@@ -3307,6 +3326,37 @@ mod net_lanes {
             }
         }
         assert!(seen.iter().flatten().all(|&count| count > 0), "{:?}", seen);
+    }
+
+    /// A king that crosses the middle has its side's lanes counted again, and
+    /// one that stays on its half has them stepped. Each king here can do
+    /// both, with and without a capture.
+    #[test]
+    fn a_king_that_crosses_the_middle_leaves_the_lanes_the_pieces_deserve() {
+        // by side, the file the king left (d or e), whether it crossed and
+        // whether it took a piece
+        let mut seen = [[[[0usize; 2]; 2]; 2]; 2];
+        for fen in [
+            "4k3/8/8/8/3K4/2p1p3/8/8 w - - 0 1",
+            "4k3/8/8/8/4K3/3p1p2/8/8 w - - 0 1",
+            "8/8/2P1P3/3k4/8/8/8/4K3 b - - 0 1",
+            "8/8/3P1P2/4k3/8/8/8/4K3 b - - 0 1",
+        ] {
+            let mut board = Board::from_fen(fen).unwrap();
+            let side = board.active_color;
+            let king = board.king_index(side);
+            for play in board.generate_moves().iter().filter(|p| p.from == king) {
+                if board.make_move(play) {
+                    assert_in_step(&board, &format!("{} in {}", play, fen));
+                    let crossed = (play.to % 8 >= 4) != (king % 8 >= 4);
+                    seen[side as usize][usize::from(king % 8 == 4)][usize::from(crossed)]
+                        [usize::from(play.capture.is_some())] += 1;
+                    board.undo_move();
+                }
+            }
+        }
+        let all = seen.iter().flatten().flatten().flatten();
+        assert!(all.into_iter().all(|&count| count > 0), "{:?}", seen);
     }
 
     /// The make is compiled twice, and the machine that runs the tests

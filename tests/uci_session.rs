@@ -375,14 +375,14 @@ const WAC_021: &str = "5rk1/1b3p1p/pp3p2/3n1N2/1P6/P1qB1PP1/3Q3P/4R1K1 w - - 0 1
 fn the_move_a_swap_answers_with_opens_the_last_line_said() {
     // a node budget, so the cut falls on the same node on every machine.
     // It has to land after an iteration reports its floor and before that
-    // iteration ends: depth seven answers d3e2 and finishes at 51,106
-    // nodes, and depth eight reports d3e2 as a floor at 58,104 nodes and
-    // finishes at 80,497. The floor names the move depth seven
-    // answered, so the swap is to the same move. The budget moves with the
+    // iteration ends: depth seven answers d3b5 and finishes at 53,246
+    // nodes, and depth eight reports d3e2 as a floor at 87,181 nodes and
+    // finishes at 106,740. The floor names another move than depth seven
+    // answered, so the swap changes the answer. The budget moves with the
     // tree, in the commit that moved it
     let mut s = Session::start(&[]);
     s.say(&format!("position fen {}", SHARP_MIDDLEGAME));
-    s.say("go nodes 70000");
+    s.say("go nodes 95000");
     let answer = s.wait_for(|l| l.starts_with("bestmove"));
     let best = move_of(&answer);
     let info = s
@@ -417,7 +417,7 @@ fn line_opens_with(info: &str) -> &str {
 #[test]
 fn an_iteration_no_root_move_reached_answers_with_the_depth_before_it() {
     // depth five of the sharp middlegame fails low, and the last ceiling
-    // names d3b1 where depth four answered a1d1. The budget lands inside
+    // names d3b1 where depth four answered d3e2. The budget lands inside
     // the search that follows, which has reached nothing above alpha by
     // then, so depth four's move still answers
     let mut s = Session::start(&[]);
@@ -485,7 +485,7 @@ fn an_iteration_no_root_move_reached_answers_with_the_depth_before_it() {
 
 #[test]
 fn a_root_move_that_reaches_beta_is_reported_as_a_floor_and_then_answered_with() {
-    // WAC.021 is worth 139 at depth five and 206 at depth six, so d2c3
+    // WAC.021 is worth 132 at depth five and 165 at depth six, so d2c3
     // reaches beta at depth six, is reported as a floor and is searched
     // again with beta raised. Both lines name the same move, because the
     // wider search tries it first. A fixed depth, so nothing is aborted and
@@ -529,7 +529,7 @@ fn a_floor_answers_until_the_wider_search_replaces_it() {
     // search has just shown worse
     let mut s = Session::start(&[]);
     s.say(&format!("position fen {}", WAC_021));
-    s.say("go nodes 60000");
+    s.say("go nodes 75000");
     let answer = s.wait_for(|l| l.starts_with("bestmove"));
     let best = move_of(&answer);
 

@@ -19,7 +19,7 @@ const POLL_INTERVAL: u64 = 3000;
 /// How many nodes the first depth visits before anything may stop it. A
 /// search told to stop before it began still has this much to choose its
 /// move with, and an ordinary first depth ends well inside it: the dearest
-/// of the 1,818 positions in the suites takes 1,494. With eight queens a
+/// of the 1,818 positions in the suites takes 1,170. With eight queens a
 /// side the captures alone can take tens of millions.
 pub(crate) const FIRST_DEPTH_NODES: u64 = 20_000;
 
