@@ -368,23 +368,25 @@ impl Node {
 
 /// What the move loop does with one move, which is also how it asks for
 /// the child search.
-enum Decision {
+enum Decision<'a> {
     /// Not searched at all.
     Skip,
     /// The first move the node searches, at the window as it stands.
     First,
     /// A later move, scouted `reduction` plies shallower first when that is
     /// not zero, with the ledger's staging of the scout when one is armed.
+    /// The staging stays where the loop put it and is borrowed here, so a
+    /// decision is two words whether or not an instrument is armed.
     Search {
         reduction: u8,
-        staged: Option<reduction::Staged>,
+        staged: Option<&'a reduction::Staged>,
     },
 }
 
-impl Decision {
+impl Decision<'_> {
     /// A later move searched at the node's depth, with no scout and
     /// nothing staged.
-    const UNREDUCED: Decision = Decision::Search {
+    const UNREDUCED: Decision<'static> = Decision::Search {
         reduction: 0,
         staged: None,
     };
@@ -2649,7 +2651,7 @@ impl AlphaBeta {
                     None,
                 )?);
             }
-            Decision::Search { reduction, staged } => (*reduction, staged.as_ref()),
+            Decision::Search { reduction, staged } => (*reduction, *staged),
             Decision::Skip => unreachable!("a skipped move is never searched"),
         };
         let mut tainted = false;
@@ -2998,17 +3000,19 @@ impl AlphaBeta {
     /// move passed over is never made, so whether it was legal is never
     /// learned and nothing is taught about it. The ledger's staged half
     /// travels to the scout as a parameter, so the reduced moves inside it
-    /// cannot mistake it for their own. The first move the node searches is
-    /// no late move, and the loop asks none of this of it.
+    /// cannot mistake it for their own: it is written to `slot`, which the
+    /// loop owns, and the decision borrows it. The first move the node
+    /// searches is no late move, and the loop asks none of this of it.
     #[inline(always)]
-    fn late_move_decision(
+    fn late_move_decision<'a>(
         &mut self,
         node: &Node,
         rules: &mut late_move::Rules,
         moves: &[Play],
         m: &Play,
         losing: bool,
-    ) -> Decision {
+        slot: &'a mut Option<reduction::Staged>,
+    ) -> Decision<'a> {
         debug_assert!(node.answer.searched > 0, "the first move is no late move");
         if rules.skips(&self.deciding(), node, m) {
             if self.forced.is_some() && self.forced_skip(node, rules, moves, m) {
@@ -3028,10 +3032,13 @@ impl AlphaBeta {
                 self.record_skip(node, rules, moves, m);
                 Decision::Skip
             }
-            late_move::Verdict::Scout(reduction) => Decision::Search {
-                reduction,
-                staged: self.stage_scout(node, rules, moves, m, reduction),
-            },
+            late_move::Verdict::Scout(reduction) => {
+                *slot = self.stage_scout(node, rules, moves, m, reduction);
+                Decision::Search {
+                    reduction,
+                    staged: slot.as_ref(),
+                }
+            }
         }
     }
 
@@ -3416,7 +3423,9 @@ impl AlphaBeta {
                 let m = &moves[i];
                 // the losing captures end the list, behind the quiet run
                 let losing = i >= len - quiets.losing;
-                let decision = self.late_move_decision(&node, &mut rules, moves, m, losing);
+                let mut staged = None;
+                let decision =
+                    self.late_move_decision(&node, &mut rules, moves, m, losing, &mut staged);
                 if let Decision::Skip = decision {
                     continue;
                 }

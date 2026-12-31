@@ -31,7 +31,7 @@ mod search {
 
     /// A later move as the loop asks for it, scouted `reduction` plies
     /// shallower first when that is not zero, with no ledger staging.
-    fn later(reduction: u8) -> Decision {
+    fn later(reduction: u8) -> Decision<'static> {
         Decision::Search {
             reduction,
             staged: None,
@@ -4153,7 +4153,7 @@ mod reductions {
 
     /// A later move scouted `reduction` plies shallower with the ledger's
     /// staging, as the loop hands it to the scout.
-    fn staging(reduction: u8, staged: reduction::Staged) -> Decision {
+    fn staging(reduction: u8, staged: &reduction::Staged) -> Decision<'_> {
         Decision::Search {
             reduction,
             staged: Some(staged),
@@ -4190,7 +4190,8 @@ mod reductions {
         let child_fen = e.board.to_fen();
         let child_key = e.board.key;
         let (alpha, beta): (Score, Score) = (5000, 5001);
-        let Ok(value) = e.windowed(alpha, beta, 3, &staging(1, staged), RootBounds::Neither) else {
+        let Ok(value) = e.windowed(alpha, beta, 3, &staging(1, &staged), RootBounds::Neither)
+        else {
             panic!("an unlimited search aborted");
         };
         assert!(value.score <= alpha, "the scout did not fail low");
@@ -4251,7 +4252,8 @@ mod reductions {
         let staged = staged(&e, &m, 5, None);
         assert!(e.board.make_move(&m));
         let (alpha, beta): (Score, Score) = (5000, 5001);
-        let Ok(scout) = e.windowed(alpha, beta, 3, &staging(1, staged), RootBounds::Neither) else {
+        let Ok(scout) = e.windowed(alpha, beta, 3, &staging(1, &staged), RootBounds::Neither)
+        else {
             panic!("an unlimited search aborted");
         };
         assert!(scout.score < alpha, "the scout did not fail low");
@@ -4388,7 +4390,8 @@ mod reductions {
         let staged = staged(&e, &m, 6, None);
         assert!(e.board.make_move(&m));
         let (alpha, beta): (Score, Score) = (5000, 5001);
-        let Ok(value) = e.windowed(alpha, beta, 4, &staging(2, staged), RootBounds::Neither) else {
+        let Ok(value) = e.windowed(alpha, beta, 4, &staging(2, &staged), RootBounds::Neither)
+        else {
             panic!("an unlimited search aborted");
         };
         assert!(value.score <= alpha, "the scout did not fail low");
@@ -4417,7 +4420,7 @@ mod reductions {
         // staged row is picked out by the position it left
         let left = e.board.to_fen();
         let (alpha, beta): (Score, Score) = (-5000, -4999);
-        let Ok(_) = e.windowed(alpha, beta, 3, &staging(1, staged), RootBounds::Neither) else {
+        let Ok(_) = e.windowed(alpha, beta, 3, &staging(1, &staged), RootBounds::Neither) else {
             panic!("an unlimited search aborted");
         };
         let sampled = e
