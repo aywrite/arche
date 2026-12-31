@@ -239,6 +239,14 @@ impl Rules {
         self.shallow.active(search, &mut self.eval, node)
     }
 
+    /// Whether the count rule is on at this node and can still come on for
+    /// the moves ahead: its switch and the node's facts admit it, and alpha
+    /// is short of a mate. The node reaches the count if it searches on.
+    #[inline]
+    pub(crate) fn count_ahead(&self) -> bool {
+        self.shallow.count != usize::MAX && self.shallow.reach != usize::MAX
+    }
+
     /// Whether the late move reduction may scout this move, at the node's
     /// alpha and searched count as the move is reached. `losing` is whether
     /// the move stands in the order's losing capture band.
@@ -1739,6 +1747,37 @@ mod tests {
                 "{shape}: the count walked the history"
             );
         }
+    }
+
+    /// The count rule is still to come on where its switch is on, the node
+    /// is one the shallow rules admit and alpha is short of a mate. The lazy
+    /// quiet order reads this to go on picking rather than sort a run the
+    /// rule will drop. A wrong answer costs time and no move: the picks and
+    /// the sort give the same order.
+    #[test]
+    fn the_count_rule_is_ahead_only_where_it_can_still_come_on() {
+        let ahead = |config, depth, alpha| {
+            let s = Stand::new(fens::A_CAPTURE_AND_QUIETS, config);
+            s.node(depth, alpha, alpha + 1).1.count_ahead()
+        };
+        for depth in 1..=SHALLOW_MAX_DEPTH {
+            assert!(ahead(counting(), depth, 0), "at depth {depth}");
+            assert!(ahead(both_shallow(), depth, 0), "at depth {depth}");
+            // the margin alone has no count to wait for
+            assert!(!ahead(futility(), depth, 0), "at depth {depth}");
+            // a mate in hand turns the rules off
+            assert!(
+                !ahead(counting(), depth, crate::value::CHECKMATE_THRESHOLD + 10),
+                "at depth {depth}"
+            );
+        }
+        assert!(!ahead(counting(), SHALLOW_MAX_DEPTH + 1, 0));
+        // a rise into the mate window turns it off, as it does the rule
+        let s = Stand::new(fens::A_CAPTURE_AND_QUIETS, counting());
+        let (_, mut rules) = s.node(2, 0, 1);
+        assert!(rules.count_ahead());
+        rules.raise(crate::value::CHECKMATE_THRESHOLD + 10);
+        assert!(!rules.count_ahead());
     }
 
     /// The node's first legal move is searched whatever its evaluation

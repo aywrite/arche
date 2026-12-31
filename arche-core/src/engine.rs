@@ -400,7 +400,7 @@ struct QuietOrder {
     ply: Option<usize>,
     /// The run still being taken in order: where it ends and how many moves
     /// have been picked from it one at a time. After four picks the rest is
-    /// sorted whole.
+    /// sorted whole, unless the count rule is about to drop it.
     lazy: Option<(usize, u8)>,
     /// The places from which the rest of the run is known to be dropped.
     dropped: Range<usize>,
@@ -2838,7 +2838,9 @@ impl AlphaBeta {
     /// full sort gives it. From there one move is picked per place until
     /// the fourth, when the rest is sorted, or until a shallow rule turns
     /// on for the rest of the node, when only the moves it would still
-    /// search are kept and the rest of the run is dropped. Returns the
+    /// search are kept and the rest of the run is dropped. A node whose
+    /// count rule is still to come on goes on picking past the fourth
+    /// rather than sort a run the rule is about to drop. Returns the
     /// place the loop continues from when place `i` opens a dropped run,
     /// which the loop steps past whole. `rules` is none before the node's
     /// first searched move, where no shallow rule is on. A place under
@@ -2850,7 +2852,7 @@ impl AlphaBeta {
         i: usize,
         quiets: &mut QuietOrder,
         node: &Node,
-        rules: Option<&mut late_move::Rules>,
+        mut rules: Option<&mut late_move::Rules>,
     ) -> Option<usize> {
         debug_assert!(rules.is_some() || node.answer.searched == 0);
         if i < quiets.at {
@@ -2895,7 +2897,7 @@ impl AlphaBeta {
             } else if let Some(rules) =
                 // none before the node's first searched move, where neither
                 // shallow rule is on
-                rules.and_then(|rules| {
+                rules.as_deref_mut().and_then(|rules| {
                     rules
                         .shallow_active(&self.deciding(), node)
                         .then_some(rules)
@@ -2919,13 +2921,16 @@ impl AlphaBeta {
                 }
                 quiets.lazy = None;
                 quiets.filtered = true;
-            } else if *picks >= 4 {
+            } else if *picks >= 4 && !rules.is_some_and(|rules| rules.count_ahead()) {
+                // not where the count rule is still to come on: it drops
+                // the rest of the run, which would have been sorted for it,
+                // so the node goes on picking until it does
                 self.ordering
                     .sort_rest(&mut moves[front..end], i - front, ply);
                 quiets.lazy = None;
             } else {
                 self.ordering.pick(&mut moves[front..end], i - front, ply);
-                *picks += 1;
+                *picks = picks.saturating_add(1);
             }
         }
         if i >= quiets.dropped.start {
