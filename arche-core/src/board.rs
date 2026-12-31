@@ -235,6 +235,36 @@ pub(crate) const LIGHT_SQUARES: u64 = 0x55AA_55AA_55AA_55AA;
 
 pub(crate) static ZOBRIST: Zobrist = Zobrist::TABLE;
 
+/// The part of a guessed key that is the position's and not the move's
+/// (`Board::guess_base`): the key with the side turned and a standing en
+/// passant square taken out, and each side's rows of piece keys. A node
+/// builds it once and each child's guess reads it.
+#[derive(Clone, Copy)]
+pub(crate) struct GuessBase {
+    key: u64,
+    own: &'static [[u64; 64]; 6],
+    theirs: &'static [[u64; 64]; 6],
+}
+
+impl GuessBase {
+    /// The guess for `play`, made by the piece `mover` that stands on its
+    /// from square. `Board::key_after_guess` says where it is wrong.
+    #[inline(always)]
+    pub(crate) fn key_after(&self, play: &Play, mover: Option<Piece>) -> u64 {
+        // masked so neither row read carries a bounds check
+        let to = (play.to & 63) as usize;
+        let mut key = self.key;
+        if let Some(piece) = mover {
+            let row = &self.own[piece as usize];
+            key ^= row[(play.from & 63) as usize] ^ row[to];
+        }
+        if let Some(capture) = play.capture {
+            key ^= self.theirs[capture as usize][to];
+        }
+        key
+    }
+}
+
 /// What each square leaves of the castling rights, as the word
 /// `CastlePermissions` holds them in. A right is lost when a king or rook
 /// leaves its square or a rook is taken on one, and which right depends on
@@ -1598,20 +1628,26 @@ impl Board {
     /// since every reply to such a push would otherwise miss.
     #[inline(always)]
     pub(crate) fn key_after_guess(&self, play: &Play) -> u64 {
+        self.guess_base()
+            .key_after(play, self.get_piece_index(play.from))
+    }
+
+    /// What `key_after_guess` reads of the position alone, for a node that
+    /// guesses once a child: every child is made from the same position, so
+    /// the base built before the first stands for them all.
+    #[inline(always)]
+    pub(crate) fn guess_base(&self) -> GuessBase {
         let position: &Position = self;
         let color = position.active_color;
         let mut key = position.key ^ ZOBRIST.side;
-        if let Some(piece) = position.squares[(play.from & 63) as usize] {
-            key ^= ZOBRIST.get_piece_key(play.from, piece, color)
-                ^ ZOBRIST.get_piece_key(play.to, piece, color);
-        }
-        if let Some(capture) = play.capture {
-            key ^= ZOBRIST.get_piece_key(play.to, capture, !color);
-        }
         if let Some(en_passant) = position.en_passant {
             key ^= ZOBRIST.en_passant_key(en_passant.as_index());
         }
-        key
+        GuessBase {
+            key,
+            own: ZOBRIST.piece_rows(color),
+            theirs: ZOBRIST.piece_rows(!color),
+        }
     }
 
     /// Make a move, with 32 byte registers where the processor has them.
@@ -3706,8 +3742,14 @@ mod key_guess {
             after_a_push: usize,
         }
         fn walk(board: &mut Board, depth: usize, counts: &mut Counts) {
+            let base = board.guess_base();
             for play in &board.generate_moves() {
                 let guess = board.key_after_guess(play);
+                // the node's part built once gives every child the same guess
+                assert_eq!(
+                    base.key_after(play, board.get_piece_index(play.from)),
+                    guess
+                );
                 let rights = board.castle;
                 let answers_a_push = board.en_passant.is_some();
                 if !board.make_move(play) {

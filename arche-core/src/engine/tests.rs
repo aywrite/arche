@@ -597,14 +597,18 @@ mod search {
                                 3,
                                 decision,
                                 RootBounds::Neither,
+                                &direct.board.guess_base(),
                             ) else {
                                 panic!("an unlimited search aborted");
                             };
                             // the loop records the move for the continuation
                             // history before it makes it
-                            whole
-                                .ordering
-                                .played(&whole.board, m, whole.board.line_ply, 3);
+                            whole.ordering.played(
+                                whole.board.get_piece_index(m.from),
+                                m,
+                                whole.board.line_ply,
+                                3,
+                            );
                             let expected = if whole.board.make_move(m) {
                                 let result =
                                     whole.windowed(alpha, beta, 3, decision, RootBounds::Neither);
@@ -4657,14 +4661,15 @@ mod node {
         let step = play_named(&e.board, "e1d1");
         assert!(e.board.is_pseudo_legal(&pinned) && e.board.is_pseudo_legal(&step));
         let mut node = open(2, -20_000, 20_000, RootBounds::Neither);
+        let guess = e.board.guess_base();
         assert!(matches!(
-            e.search_table_move(pinned, &mut node, crate::transposition::NO_EVAL, 0),
+            e.search_table_move(pinned, &mut node, crate::transposition::NO_EVAL, 0, &guess),
             Ok(None)
         ));
         assert_eq!(node.answer.searched, 0, "the illegal move was counted");
         assert!(!node.answer.raised_alpha());
         assert!(matches!(
-            e.search_table_move(step, &mut node, crate::transposition::NO_EVAL, 0),
+            e.search_table_move(step, &mut node, crate::transposition::NO_EVAL, 0, &guess),
             Ok(None)
         ));
         assert_eq!(node.answer.searched, 1, "the table's move was not counted");

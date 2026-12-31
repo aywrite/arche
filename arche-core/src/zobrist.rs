@@ -81,6 +81,17 @@ impl Zobrist {
         self.pieces[piece.table_index(color)][index as usize]
     }
 
+    /// One side's six rows of piece keys, a row a piece.
+    #[inline(always)]
+    pub(crate) fn piece_rows(&self, color: Color) -> &[[u64; 64]; 6] {
+        let (white, black) = self.pieces.split_at(6);
+        let rows = match color {
+            Color::White => white,
+            Color::Black => black,
+        };
+        rows.try_into().expect("six rows a side")
+    }
+
     /// A piece key by table row, for building tables at compile time.
     pub(crate) const fn piece_key_at(&self, table: usize, square: usize) -> u64 {
         self.pieces[table][square]
