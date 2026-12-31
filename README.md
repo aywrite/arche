@@ -3,10 +3,12 @@ Andrew's Rust Chess Engine
 
 ## About
 
-Arche is a UCI chess engine in Rust. Most of the effort goes into being able to tell whether a
-change to it helped: every change states in its commit message how much of the tree the search
-looks at afterwards, one that changes how the engine plays is measured in games before it
-merges, and one that claims to be faster states how much faster it measured.
+Arche is a UCI chess engine in Rust with a small NNUE (about 200 KB) trained on its own games.
+v0.5.0 is estimated at 3341 ±25 on the CCRL blitz scale (see [Strength](#strength)). Most of the
+effort goes into being able to tell whether a change to it helped: every change states in its
+commit message how much of the tree the search looks at afterwards, one that changes how the
+engine plays is measured in games before it merges, and one that claims to be faster states how
+much faster it measured.
 
 The board is bitboards, with magic bitboards for move generation of sliding pieces and a square
 array beside them so that asking what stands on a square is a load rather than a walk down the
