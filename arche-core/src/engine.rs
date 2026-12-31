@@ -10,7 +10,7 @@ use crate::ghi::GhiCounters;
 use crate::late_move;
 use crate::limits::{Limits, RootNodes};
 use crate::misc::{Color, Piece, Score};
-use crate::ordering::{MoveOrdering, Ordered};
+use crate::ordering::{CONTINUATION_MIN_DEPTH, MoveOrdering, Ordered};
 use crate::play::Play;
 use crate::recorder::{Sampler, Window};
 use crate::reduction;
@@ -2482,7 +2482,11 @@ impl AlphaBeta {
         );
         // read once, for the continuation stack and the guess
         let mover = self.board.get_piece_index(m.from);
-        if self.config.continuation_history {
+        // under the continuation table's least depth no child reads what the
+        // node played: each is at the node's depth or under it
+        if depth < CONTINUATION_MIN_DEPTH {
+            self.ordering.played_unread(self.board.line_ply);
+        } else if self.config.continuation_history {
             self.ordering.played(mover, m, self.board.line_ply, depth);
         }
         debug_assert_eq!(
