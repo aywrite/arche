@@ -370,6 +370,47 @@ mod search {
         );
     }
 
+    /// The same node at a beta the rest reaches: the cutoff would store a
+    /// floor of the rest's over the planted one, and the node's mark that a
+    /// move is excluded is what keeps it from the table.
+    #[test]
+    fn a_cutoff_with_a_move_excluded_leaves_the_nodes_entry_as_it_found_it() {
+        let mut e = engine(Board::from_fen(SINGULAR).unwrap());
+        let take = play_named(&e.board, "d1d5");
+        let planted = Floor {
+            play: take,
+            score: 500,
+            depth: SINGULAR_MIN_DEPTH,
+        };
+        assert!(e.transpositions.record_cutoff(
+            &e.board,
+            take,
+            Value::clean(planted.score),
+            planted.depth,
+            crate::transposition::NO_EVAL
+        ));
+        let beta = -5_000;
+        let Ok(rest) = e.alpha_beta(
+            beta - 1,
+            beta,
+            planted.depth,
+            true,
+            RootBounds::Neither,
+            Some(take),
+        ) else {
+            panic!("an unlimited search aborted");
+        };
+        assert!(rest.score >= beta, "the rest fell short: {}", rest.score);
+        let (_, found) =
+            e.transpositions
+                .probe(&e.board, Score::MIN + 1, Score::MAX - 1, 0, false, false);
+        assert_eq!(
+            found.floor(0),
+            Some(planted),
+            "the excluded search stored over the entry"
+        );
+    }
+
     /// The depth a node's own entry is stored at after a search of it at
     /// `depth` against `beta`, with `planted` in the table first. Castling
     /// is open to both sides.
@@ -4660,6 +4701,40 @@ mod node {
         let rest = moves.clone();
         assert_eq!(leave_out(&mut moves, 0, take), 0);
         assert_eq!(moves, rest);
+    }
+
+    const JUST_SPILLED: &str = "3q1rk1/1q3ppp/p1nqbn2/8/8/P1NQBN1P/1Q3PP1/3Q1RK1 w - - 0 1";
+
+    /// A list of one move over the order's buffer is a spilled list with
+    /// its excluded move and would be a split one without it. The node
+    /// orders it whole all the same, and a debug build holds the order to
+    /// the generated list ordered whole with the move then taken out.
+    #[test]
+    fn a_list_that_spilled_is_ordered_whole_without_its_excluded_move() {
+        let board = Board::from_fen(JUST_SPILLED).unwrap();
+        let generated = board.generate_moves();
+        assert_eq!(generated.len(), crate::board::MOVE_LIST_INLINE + 1);
+        for excluded in [generated[0], generated[generated.len() - 1]] {
+            let mut e = AlphaBeta::with_table_bytes(board.clone(), 1024 * 1024);
+            let mut moves = generated.clone();
+            let captures = moves.iter().filter(|m| m.capture.is_some()).count();
+            leave_out(&mut moves, captures, excluded);
+            let whole = e
+                .ordering
+                .order_whole(&e.board, &mut moves, None, Some(0), 2);
+            assert_eq!((whole.front, whole.losing), (moves.len(), 0));
+            assert!(
+                e.alpha_beta(
+                    -20_000,
+                    20_000,
+                    2,
+                    true,
+                    RootBounds::Neither,
+                    Some(excluded)
+                )
+                .is_ok()
+            );
+        }
     }
 
     /// The searched count is what the reductions read as a move's index:

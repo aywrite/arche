@@ -148,8 +148,9 @@ fn null_move_reduction(config: SearchConfig, depth: u8, eval_beta: Score) -> u8 
 /// The list without the move a node is searched without, and the count of
 /// captures that lead it. The moves behind it close up in their order, and
 /// the order reads nothing of a move's place among the others, so the rest
-/// are ordered as they were with it there. Out of line: a few thousand
-/// nodes in a hundred searches have such a move.
+/// are ordered as they were with it there (the caller sees to the one thing
+/// the order reads of the list's length, whether it spilled). Out of line: a
+/// few thousand nodes in a hundred searches have such a move.
 #[cold]
 #[inline(never)]
 fn leave_out(moves: &mut MoveList, captures: usize, excluded: Play) -> usize {
@@ -3423,18 +3424,43 @@ impl AlphaBeta {
             self.board.generate_moves_into(&mut moves)
         };
         // the excluded move leaves the list here, so no place of the loops
-        // asks after it
+        // asks after it. A list that spilled the order's buffer with the
+        // move in it is still ordered as a spilled one, or a list of one
+        // move over the buffer would be ordered another way without it
+        let mut spilled = false;
+        #[cfg(debug_assertions)]
+        let generated = moves.clone();
         if let Some(excluded) = excluded {
+            spilled = moves.len() > MOVE_LIST_INLINE;
             captures = leave_out(&mut moves, captures, excluded);
         }
-        let ordered = self.ordering.order_split(
-            &self.board,
-            &mut moves,
-            captures,
-            pv_play,
-            node.ply,
-            node.depth,
-        );
+        let ordered = if spilled {
+            self.ordering
+                .order_whole(&self.board, &mut moves, pv_play, node.ply, node.depth)
+        } else {
+            self.ordering.order_split(
+                &self.board,
+                &mut moves,
+                captures,
+                pv_play,
+                node.ply,
+                node.depth,
+            )
+        };
+        #[cfg(debug_assertions)]
+        if let Some(excluded) = excluded.filter(|_| spilled) {
+            let mut whole = generated;
+            self.ordering
+                .order_whole(&self.board, &mut whole, pv_play, node.ply, node.depth);
+            if let Some(at) = whole.iter().position(|m| *m == excluded) {
+                whole.remove(at);
+            }
+            debug_assert_eq!(
+                (&moves, ordered.front, ordered.losing),
+                (&whole, whole.len(), 0),
+                "a spilled list was ordered another way without its excluded move"
+            );
+        }
         // `order_split` sorts by `pv_play`, and the search played
         // `table_move`, which differ when `is_pseudo_legal` refused the move
         let tt_at = if table_move.is_some() {

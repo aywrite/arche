@@ -601,6 +601,45 @@ impl MoveOrdering {
         }
     }
 
+    /// A list that spilled the order's buffer, ordered whole in one stable
+    /// sort with the memories read here: everything is front, and no losing
+    /// capture is held back. `sort_by_cached_key` allocates on every call,
+    /// which costs more than sorting a short list, so it is kept for these.
+    /// The search calls it itself for a list that spilled before the node
+    /// took its excluded move out, which is ordered as it was with the move
+    /// in it.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn order_whole(
+        &mut self,
+        board: &Position,
+        moves: &mut MoveList,
+        table_move: Option<Play>,
+        ply: Option<usize>,
+        depth: u8,
+    ) -> Ordered {
+        let quiet = ply.map(|ply| Quiet {
+            killers: self.killers[ply],
+            history: &self.history[board.active_color as usize],
+            continuation: self
+                .continuation_base(board.active_color, ply, depth)
+                .map(|base| &self.continuation[base..base + CONTINUATION_BLOCK]),
+            board,
+        });
+        moves.sort_by_cached_key(|m| keyed(board, m, table_move == Some(*m), quiet.as_ref()));
+        // the same key orders this path, so the table's move is at
+        // the head here too. It is rare enough to read the place off
+        // the sorted list rather than carry it out of the closure
+        let table_at = table_move
+            .is_some_and(|table_move| moves.first() == Some(&table_move))
+            .then_some(0);
+        Ordered {
+            front: moves.len(),
+            table_at,
+            losing: 0,
+        }
+    }
+
     /// The first stage as one stable sort over the whole list, whatever
     /// order it comes in: the spilled path, and the debug build's check of
     /// the split one.
@@ -614,33 +653,11 @@ impl MoveOrdering {
         ply: Option<usize>,
         depth: u8,
     ) -> Ordered {
+        if moves.len() > MOVE_LIST_INLINE {
+            return self.order_whole(board, moves, table_move, ply, depth);
+        }
         let keys = &mut self.keys;
         let sorted = &mut self.sorted;
-        // sort_by_cached_key allocates on every call, which costs more than
-        // sorting a short list, so it is kept for a list that spilled the
-        // buffer, ordered whole with the memories read here
-        if moves.len() > MOVE_LIST_INLINE {
-            let quiet = ply.map(|ply| Quiet {
-                killers: self.killers[ply],
-                history: &self.history[board.active_color as usize],
-                continuation: self
-                    .continuation_base(board.active_color, ply, depth)
-                    .map(|base| &self.continuation[base..base + CONTINUATION_BLOCK]),
-                board,
-            });
-            moves.sort_by_cached_key(|m| keyed(board, m, table_move == Some(*m), quiet.as_ref()));
-            // the same key orders this path, so the table's move is at
-            // the head here too. It is rare enough to read the place off
-            // the sorted list rather than carry it out of the closure
-            let table_at = table_move
-                .is_some_and(|table_move| moves.first() == Some(&table_move))
-                .then_some(0);
-            return Ordered {
-                front: moves.len(),
-                table_at,
-                losing: 0,
-            };
-        }
         // a quiet move keys zero, between the front (negative keys) and
         // the losing captures (positive)
         let mut front = 0;

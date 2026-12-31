@@ -167,7 +167,10 @@ scout (`reduced`). A `held` row prints `-` in those four columns.
 
 `generated` and `searched` are what the list held and what the loop made; the
 censored count is the reader's subtraction, and a node its table move cut
-before anything was generated says `generated 0`. `history_max` is the largest
+before anything was generated says `generated 0`. A node searched without one
+of its moves (the singular test's search) takes that move out of its list
+first, so `generated` counts one fewer there and `history_max` is over the
+moves that are left. `history_max` is the largest
 butterfly score among the generated quiets, clamped at zero, which is what
 `history` is read against; it is 0 when every one of them is marked down.
 `scored` says whether the staged ordering ever scored the quiet band at this
