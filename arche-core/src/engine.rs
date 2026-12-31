@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2022-2026 Andrew Wright
 
-use crate::board::{Board, MOVE_LIST_INLINE, MoveList, Unplayable};
+use crate::board::{Board, GuessBase, MOVE_LIST_INLINE, MoveList, Unplayable};
 use crate::census;
 use crate::effort;
 use crate::eval;
@@ -2452,6 +2452,12 @@ impl AlphaBeta {
     /// The first search `windowed` would ask is asked here, and the rest of
     /// the sequence (`windowed_rest`) only where it rose above alpha. A
     /// child at depth zero out of check goes straight to `leaf`.
+    ///
+    /// `guess` is the node's part of the child's guessed key, built once
+    /// for all its children.
+    // one argument past clippy's limit: the guess's base, which the node
+    // and the root each hold beside what they search with
+    #[allow(clippy::too_many_arguments)]
     #[inline(always)]
     fn search_child(
         &mut self,
@@ -2461,19 +2467,26 @@ impl AlphaBeta {
         depth: u8,
         decision: &Decision,
         root_bounds: RootBounds,
+        guess: &GuessBase,
     ) -> Result<Option<Value>, Aborted> {
         debug_assert!(
             !matches!(decision, Decision::Skip),
             "the loop searched a move it decided to skip"
         );
+        // read once, for the continuation stack and the guess
+        let mover = self.board.get_piece_index(m.from);
         if self.config.continuation_history {
-            self.ordering
-                .played(&self.board, m, self.board.line_ply, depth);
+            self.ordering.played(mover, m, self.board.line_ply, depth);
         }
+        debug_assert_eq!(
+            guess.key_after(m, mover),
+            self.board.key_after_guess(m),
+            "the guess's base is not this position's"
+        );
         // the child's bucket is asked for before the make, so the make and
         // the child's entry run while it travels. After the make there is
         // no latency left to hide (ROADMAP.md has that measurement)
-        self.transpositions.prefetch(self.board.key_after_guess(m));
+        self.transpositions.prefetch(guess.key_after(m, mover));
         if !self.board.make_move(m) {
             return Ok(None);
         }
@@ -2738,6 +2751,7 @@ impl AlphaBeta {
         node: &mut Node,
         static_eval: Score,
         extension: u8,
+        guess: &GuessBase,
     ) -> Result<Option<Value>, Aborted> {
         let Some(value) = self.search_child(
             &tt,
@@ -2746,6 +2760,7 @@ impl AlphaBeta {
             node.depth + extension,
             &Decision::First,
             node.answer.root_bounds,
+            guess,
         )?
         else {
             return Ok(None);
@@ -3241,10 +3256,15 @@ impl AlphaBeta {
             FailSoft::open(alpha, beta, root_bounds, taint),
         );
         node.improving = improving;
+        // after the singular test's search, which leaves the board as it
+        // found it, and before the first child
+        let guess = self.board.guess_base();
         if let Some(tt) = table_move {
             let extension =
                 u8::from(self.table_move_is_singular(tt, floor, depth, excluded.is_some())?);
-            if let Some(value) = self.search_table_move(tt, &mut node, static_eval, extension)? {
+            if let Some(value) =
+                self.search_table_move(tt, &mut node, static_eval, extension, &guess)?
+            {
                 return Ok(value);
             }
         }
@@ -3305,6 +3325,7 @@ impl AlphaBeta {
                     depth,
                     &Decision::First,
                     node.answer.root_bounds,
+                    &guess,
                 )?
                 else {
                     continue;
@@ -3356,6 +3377,7 @@ impl AlphaBeta {
                     depth,
                     &decision,
                     node.answer.root_bounds,
+                    &guess,
                 )?
                 else {
                     continue;
@@ -3507,6 +3529,7 @@ impl AlphaBeta {
                 self.eval()
             };
         }
+        let guess = self.board.guess_base();
         for m in &moves {
             let decision = if answer.searched > 0 {
                 Decision::UNREDUCED
@@ -3521,6 +3544,7 @@ impl AlphaBeta {
                 depth,
                 &decision,
                 answer.root_bounds,
+                &guess,
             );
             self.count_root_nodes(*m, self.nodes - before);
             match child {

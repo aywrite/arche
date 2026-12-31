@@ -194,19 +194,17 @@ impl MoveOrdering {
     }
 
     /// The move about to be made at `ply` by a node with `depth` left, for
-    /// the continuation table of the node it leads to. Called with the move
-    /// unmade, so the board says which piece makes it. A parent at the
+    /// the continuation table of the node it leads to. `mover` is the piece
+    /// on the move's from square, read before the move is made. A parent at the
     /// table's least depth or under writes no move: its children are
     /// shallower than the least depth unless they are in check, and a child
     /// the check extension brings back up to it keys by the butterfly entry
     /// alone and teaches the table nothing.
     #[inline(always)]
-    pub(crate) fn played(&mut self, board: &Position, m: &Play, ply: usize, depth: u8) {
+    pub(crate) fn played(&mut self, mover: Option<Piece>, m: &Play, ply: usize, depth: u8) {
         if let Some(slot) = self.line.get_mut(ply) {
             *slot = if depth > CONTINUATION_MIN_DEPTH {
-                board
-                    .get_piece_index(m.from)
-                    .map_or(NO_PREVIOUS, |piece| piece_square(piece, m.to) as u16)
+                mover.map_or(NO_PREVIOUS, |piece| piece_square(piece, m.to) as u16)
             } else {
                 NO_PREVIOUS
             };
@@ -1539,11 +1537,13 @@ mod order {
         // 25 in the butterfly table alone, since the root has no previous move
         ordering.cutoff(&board, Color::White, &plain, &[], 0, 5);
         // 16 in each table, under the knight's move to f3
-        ordering.played(&board, &asked, 0, u8::MAX);
+        ordering.played(board.get_piece_index(asked.from), &asked, 0, u8::MAX);
         ordering.cutoff(&board, Color::White, &reply, &[], 1, 4);
         let mut first = |previous: Option<&Play>, depth: u8| {
             match previous {
-                Some(previous) => ordering.played(&board, previous, 2, u8::MAX),
+                Some(previous) => {
+                    ordering.played(board.get_piece_index(previous.from), previous, 2, u8::MAX);
+                }
                 None => ordering.passed(2),
             }
             let mut sorted = generated.clone();
@@ -1570,7 +1570,7 @@ mod order {
         let generated = board.generate_moves();
         let (asked, reply) = (named(&generated, "g1f3"), named(&generated, "h2h3"));
         let mut ordering = MoveOrdering::new();
-        ordering.played(&board, &asked, 0, u8::MAX);
+        ordering.played(board.get_piece_index(asked.from), &asked, 0, u8::MAX);
         ordering.cutoff(
             &board,
             Color::White,
@@ -1582,9 +1582,19 @@ mod order {
         assert!(ordering.continuation.iter().all(|&entry| entry == 0));
         ordering.cutoff(&board, Color::White, &reply, &[], 1, CONTINUATION_MIN_DEPTH);
         assert!(ordering.continuation.iter().any(|&entry| entry != 0));
-        ordering.played(&board, &asked, 0, CONTINUATION_MIN_DEPTH);
+        ordering.played(
+            board.get_piece_index(asked.from),
+            &asked,
+            0,
+            CONTINUATION_MIN_DEPTH,
+        );
         assert_eq!(ordering.line[0], NO_PREVIOUS);
-        ordering.played(&board, &asked, 0, CONTINUATION_MIN_DEPTH + 1);
+        ordering.played(
+            board.get_piece_index(asked.from),
+            &asked,
+            0,
+            CONTINUATION_MIN_DEPTH + 1,
+        );
         assert_ne!(ordering.line[0], NO_PREVIOUS);
     }
 
@@ -1973,7 +1983,7 @@ mod memory {
         let m = quiet(8, 16);
         let tried = quiet(9, 17);
         // the knight's move before, for the continuation table to key by
-        ordering.played(&Board::new(), &quiet(6, 21), 1, u8::MAX);
+        ordering.played(Board::new().get_piece_index(6), &quiet(6, 21), 1, u8::MAX);
         ordering.cutoff(&Board::new(), Color::White, &m, &[tried], 2, 4);
         assert!(ordering.history[Color::White as usize][9][17] < 0);
         assert!(ordering.continuation.iter().any(|entry| *entry != 0));
