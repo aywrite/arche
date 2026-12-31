@@ -18,13 +18,15 @@ worth doing.
   count, and reading the history table for which moves are reduced, rather than for how
   far (measured and rejected below)
 - a larger or better trained net. The evaluation is material, the piece square tables and a
-  net with one hidden layer of 64 lanes a side, trained on the engine's own games. Mobility,
+  net with one hidden layer of 128 lanes a side, trained on the engine's own games. A side
+  whose king is on files e to h sees the board mirrored left to right. Mobility,
   the king shelter, the king attack zone, pawn structure, the squares in front of a passed
   pawn, a tempo and a term over every pair of pieces stood beside an earlier net and were
   taken out when a net fitted without them played better. Twice the positions made a
   stronger net of the same shape, and half as many again on top a stronger one still. What
-  is untried is a wider layer and inputs that depend on where the king stands. A net's loss
-  on held out games has not said which of two nets plays better, so each one is played
+  is untried is a wider layer still. A set of input weights for each of four or eight places
+  of the king read worse than one set on held out games, on these positions, and was not
+  played. A net's loss there has not said which of two nets plays better, so each one is played
 - draw knowledge in the evaluation. The material signatures that cannot mate
   read zero. A scale factor on the endgame half for opposite coloured bishops with
   pawns and for a pawnless minor piece advantage was played and did not resolve
@@ -46,7 +48,7 @@ worth doing.
   vectors of the same size and not between a term and its absence; the figures are in
   [DEVELOPMENT.md](DEVELOPMENT.md)
 - quiescence's delta margins (`DELTA_MARGIN` and `QUEEN_DELTA_MARGIN`) and the margin of
-  quiet futility were set before the evaluation had a net. On the suites 20 of the 164 queen
+  quiet futility were set before the evaluation had a net. On the suites 38 of the 164 queen
   captures gain more than the queen's margin allows, so some are skipped that would have
   reached alpha. Widening the delta margins, and moving all three in a joint tune, have been
   measured against the net and rejected (below)
@@ -239,7 +241,8 @@ since replaced them.
   mate at depth five, lost at 71 or less. Under the net on the tables alone
   the guard is that mate at depth three, lost at 83, at 54 once that net
   was trained for longer, at 43 with twice the positions and at 42 with three
-  times. A hundred and twenty read -3 ±10 over 2,500 games (95% -12 to +7) and failed at an LLR of -3.05,
+  times. Under the net of 128 lanes it is lost at 43 or less and from 70 to 72. A hundred
+  and twenty read -3 ±10 over 2,500 games (95% -12 to +7) and failed at an LLR of -3.05,
   which closes that widening. A probe of 1,000 games a point with no sprt read
   sixty at +9.7 ±16 and two hundred at -4.5 ±16, and sixty sat under the mate boundary of the
   day. A hundred and twenty five, played together with a tempo term for the side to

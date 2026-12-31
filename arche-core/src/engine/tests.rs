@@ -825,10 +825,10 @@ mod search {
 
     /// What holds `REVERSE_FUTILITY_MARGIN` above the boundary its comment
     /// gives: with the shortcut the only thing added to the reference, a
-    /// margin of forty two cuts off the line this mate is found in at
+    /// margin of seventy two cuts off the line this mate is found in at
     /// depth three. Cold, so no table decides it. The boundary is the
-    /// evaluation's: under this one the same mate is lost at 28 or less at
-    /// depth four and at no more than 21 at depth five, which would guard less.
+    /// evaluation's: under this one the same mate is lost at no more than
+    /// 48 at depth four and 21 at depth five, which would guard less.
     #[test]
     fn the_reverse_futility_margin_keeps_the_depth_three_mate() {
         let game =
