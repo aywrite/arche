@@ -2874,6 +2874,47 @@ impl AlphaBeta {
                         ply,
                         node.depth,
                     );
+                } else if let Some(rules) =
+                    // a shallow rule already on at the front drops every
+                    // quiet but the promotions and the checks, so those are
+                    // kept first and they alone are keyed and sorted
+                    rules.as_deref_mut().and_then(|rules| {
+                        let end = moves.len() - quiets.losing;
+                        (end - front > 1 && rules.shallow_active(&self.deciding(), node))
+                            .then_some(rules)
+                    })
+                {
+                    let end = moves.len() - quiets.losing;
+                    let board = &self.board;
+                    let info = *rules.check.get_or_insert_with(|| board.check_info());
+                    let survives = |m: &Play| late_move::survives_shallow(board, &info, m);
+                    #[cfg(debug_assertions)]
+                    let expected = {
+                        // the whole run keyed and then filtered
+                        let mut run = moves[front..end].to_vec();
+                        self.ordering
+                            .key_quiets(board, &mut run, 0, ply, node.depth);
+                        let kept = self.ordering.keep_unskippable(&mut run, 0, ply, survives);
+                        run.truncate(kept);
+                        run
+                    };
+                    let kept = self.ordering.keep_and_order(
+                        board,
+                        &mut moves[front..end],
+                        ply,
+                        node.depth,
+                        survives,
+                    );
+                    #[cfg(debug_assertions)]
+                    assert_eq!(
+                        &moves[front..front + kept],
+                        &expected[..],
+                        "the kept quiets"
+                    );
+                    if front + kept < end {
+                        quiets.dropped = front + kept..end;
+                    }
+                    quiets.filtered = true;
                 } else {
                     let run = self.ordering.key_quiets(
                         &self.board,

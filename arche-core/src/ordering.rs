@@ -11,7 +11,9 @@
 //! when it reaches the first of them, and orders them only as far as it
 //! reads: `pick` selects the first few, then `sort_rest` sorts what is left,
 //! or once a shallow skip rule turns on, `keep_unskippable` keeps only the
-//! moves it would still search. A node the reduction ledger watches has its
+//! moves it would still search. Where such a rule is already on when the
+//! search reaches the quiets, `keep_and_order` keeps those moves first and
+//! keys them alone. A node the reduction ledger watches has its
 //! quiets sorted whole by `order_quiets` instead, and the two paths search
 //! the same tree (the ledger's `recording_leaves_the_measured_search_where_it_was`
 //! holds them to it). Generation order breaks every tie, since each key carries
@@ -868,6 +870,37 @@ impl MoveOrdering {
         }
     }
 
+    /// A run no move has been taken from, with the moves `survives` accepts
+    /// moved to its front in their order and those alone keyed and sorted:
+    /// what `key_quiets` and then `keep_unskippable` leave there, without
+    /// the keys of the moves dropped. A key carries its move's place in the
+    /// run it was keyed in, and the kept moves stand in the order they had,
+    /// so equal bonuses rank as they did. Returns where the kept moves end.
+    #[inline(never)]
+    pub(crate) fn keep_and_order(
+        &mut self,
+        board: &Position,
+        run: &mut [Play],
+        ply: usize,
+        depth: u8,
+        survives: impl Fn(&Play) -> bool,
+    ) -> usize {
+        let mut kept = 0;
+        for j in 0..run.len() {
+            let m = run[j];
+            if survives(&m) {
+                run.swap(kept, j);
+                kept += 1;
+            }
+        }
+        if kept > 1 {
+            let run = &mut run[..kept];
+            self.key_quiets(board, run, 0, ply, depth);
+            self.sort_rest(run, 0, ply);
+        }
+        kept
+    }
+
     /// Move the moves of the run from `t` on that `survives` accepts to the
     /// front of that part, in key order, and the rest behind them in any
     /// order. Returns where the survivors end.
@@ -1704,6 +1737,37 @@ mod order {
         let generated = quiets(&board.generate_moves());
         let sorted = quiets(&ordered(CAPTURES, None));
         assert_eq!(generated, sorted);
+    }
+
+    /// Filtering a run and keying what is kept leaves what keying the run
+    /// and filtering it does, with equal histories ranked by generation
+    /// order either way. Every third move is kept, with a killer and a
+    /// history among the kept and the dropped.
+    #[test]
+    fn the_kept_quiets_keyed_alone_are_the_run_keyed_and_then_filtered() {
+        let board = Board::new();
+        let generated = board.generate_moves();
+        let mut ordering = MoveOrdering::new();
+        for (name, depth) in [("b1c3", 3), ("e2e4", 5), ("g1h3", 4), ("d2d3", 2)] {
+            ordering.cutoff(
+                &board,
+                Color::White,
+                &named(&generated, name),
+                &[],
+                0,
+                depth,
+            );
+        }
+        for keep in 0..3 {
+            let survives = |m: &Play| (usize::from(m.from) + usize::from(m.to)) % 3 == keep;
+            let mut whole = generated.clone();
+            ordering.key_quiets(&board, &mut whole, 0, 0, 3);
+            let kept = ordering.keep_unskippable(&mut whole, 0, 0, survives);
+            let mut first = generated.clone();
+            let kept_first = ordering.keep_and_order(&board, &mut first, 0, 3, survives);
+            assert!(kept > 1 && kept < generated.len(), "keep {keep}");
+            assert_eq!(&first[..kept_first], &whole[..kept], "keep {keep}");
+        }
     }
 
     #[test]
