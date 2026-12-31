@@ -812,7 +812,9 @@ impl MoveOrdering {
 
     /// Put the best of the run's moves from `t` on at `t`. The keys are
     /// distinct, so the pick is the one the full sort would put there.
-    #[inline]
+    // always inline: the compiler's choice here moves with unrelated changes
+    // to the node, and the call costs more than the scan it holds
+    #[inline(always)]
     pub(crate) fn pick(&mut self, run: &mut [Play], t: usize, ply: usize) {
         let keys = &mut self.quiet_keys[ply];
         let best = least_from(keys, t, run.len());

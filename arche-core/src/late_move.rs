@@ -198,6 +198,10 @@ impl Rules {
     /// The rules once the node has searched a move, with `eval` as the
     /// table and the shortcuts left it. The two rule halves are read off the
     /// node's facts here, and the mate test off its alpha as it stands.
+    // out of line, where the compiler put it until the node's loops were
+    // changed: inside the node it cost 0.3% of the search's instructions
+    // and 2.6 KB of the node's code
+    #[inline(never)]
     pub(crate) fn new(search: &Search, node: &Node, eval: Option<Score>) -> Self {
         Self {
             eval,
@@ -864,7 +868,7 @@ mod tests {
                 self.ply,
                 self.tt,
                 0,
-                None,
+                false,
                 FailSoft::open(alpha, beta, self.root_bounds, Taint::default()),
             );
             node.improving = self.improving;
@@ -1041,7 +1045,7 @@ mod tests {
             None,
             Table::Miss,
             0,
-            None,
+            false,
             FailSoft::open(0, 100, RootBounds::Neither, Taint::default()),
         );
         let mut half = admission(&config, &node);
@@ -1084,7 +1088,7 @@ mod tests {
             None,
             Table::Miss,
             0,
-            None,
+            false,
             FailSoft::open(0, 100, RootBounds::Neither, Taint::default()),
         );
         node.answer.searched = LATE_MOVE_THRESHOLD;
