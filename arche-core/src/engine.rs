@@ -3348,6 +3348,21 @@ impl AlphaBeta {
         let moves = moves.as_mut_slice();
         let len = moves.len();
         let mut next = 0;
+        // the table's move leads the order, so its place is passed here
+        // once and no place of the loops is asked whether it is the table's
+        if tt_at.is_some() {
+            debug_assert_eq!(tt_at, Some(0), "the table's move does not lead the order");
+            debug_assert_eq!(
+                table_move,
+                Some(moves[0]),
+                "the place is not the table's move"
+            );
+            debug_assert!(quiets.at > 0, "the quiet run starts at the table's place");
+            if tt_searched {
+                made.mark(0);
+            }
+            next = 1;
+        }
         // up to the first move searched, when the table's move was not:
         // that move is no late move and no rule is asked of it, so a node
         // whose first move cuts never builds the rules' node halves
@@ -3360,10 +3375,6 @@ impl AlphaBeta {
                     continue;
                 }
                 let m = &moves[i];
-                // the table's place holds a move that was not legal here
-                if tt_at == Some(i) {
-                    continue;
-                }
                 let Some(value) = self.search_child(
                     m,
                     node.answer.alpha,
@@ -3403,13 +3414,6 @@ impl AlphaBeta {
                     continue;
                 }
                 let m = &moves[i];
-                if tt_at == Some(i) {
-                    debug_assert_eq!(table_move, Some(*m), "the place is not the table's move");
-                    if tt_searched {
-                        made.mark(i);
-                    }
-                    continue;
-                }
                 // the losing captures end the list, behind the quiet run
                 let losing = i >= len - quiets.losing;
                 let decision = self.late_move_decision(&node, &mut rules, moves, m, losing);
