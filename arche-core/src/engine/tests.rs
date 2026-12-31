@@ -195,6 +195,23 @@ mod search {
         )
     }
 
+    /// With the continuation table off no node writes the move it played,
+    /// so a node under the table's least depth may leave no mark either: a
+    /// debug build would find it from a deeper node and call it unwritten.
+    #[test]
+    fn a_search_with_the_continuation_table_off_reads_no_unwritten_entry() {
+        let board = Board::from_fen(crate::STARTING_FEN).unwrap();
+        let mut e = AlphaBeta::with_config(
+            board,
+            TABLE_BYTES,
+            SearchConfig {
+                continuation_history: false,
+                ..SearchConfig::default()
+            },
+        );
+        e.search(6);
+    }
+
     /// The reference with the losing capture skip on.
     fn skipping(board: Board) -> AlphaBeta {
         AlphaBeta::with_config(

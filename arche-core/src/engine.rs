@@ -2490,7 +2490,10 @@ impl AlphaBeta {
         // under the continuation table's least depth no child reads what the
         // node played: each is at the node's depth or under it
         if depth < CONTINUATION_MIN_DEPTH {
-            self.ordering.played_unread(self.board.line_ply);
+            // with the table off nothing ever writes over the mark
+            if self.config.continuation_history {
+                self.ordering.played_unread(self.board.line_ply);
+            }
         } else if self.config.continuation_history {
             self.ordering.played(mover, m, self.board.line_ply, depth);
         }
