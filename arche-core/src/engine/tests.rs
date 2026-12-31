@@ -515,7 +515,12 @@ mod search {
         e.static_evals[4] = 50;
         assert!(e.improving(DEEP - 1, false, false, &mut eval));
         assert_eq!(eval, None);
-        assert!(e.static_evals[4] == 50 || cfg!(debug_assertions));
+        let left = if cfg!(debug_assertions) {
+            crate::engine::UNWRITTEN_EVAL
+        } else {
+            50
+        };
+        assert_eq!(e.static_evals[4], left);
         // in check under the floor too
         assert!(e.improving(DEEP - 1, true, false, &mut Some(50)));
         assert_ne!(e.static_evals[4], NO_EVAL);

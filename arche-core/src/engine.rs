@@ -2497,15 +2497,16 @@ impl AlphaBeta {
         } else if self.config.continuation_history {
             self.ordering.played(mover, m, self.board.line_ply, depth);
         }
+        let guessed = guess.key_after(m, mover);
         debug_assert_eq!(
-            guess.key_after(m, mover),
+            guessed,
             self.board.key_after_guess(m),
             "the guess's base is not this position's"
         );
         // the child's bucket is asked for before the make, so the make and
         // the child's entry run while it travels. After the make there is
         // no latency left to hide (ROADMAP.md has that measurement)
-        self.transpositions.prefetch(guess.key_after(m, mover));
+        self.transpositions.prefetch(guessed);
         if !self.board.make_move(m) {
             return Ok(None);
         }
@@ -3406,8 +3407,8 @@ impl AlphaBeta {
             FailSoft::open(alpha, beta, root_bounds, taint),
         );
         node.improving = improving;
-        // after the singular test's search, which leaves the board as it
-        // found it, and before the first child
+        // before the singular test's search, which leaves the board as it
+        // found it, so the base is this position's at every child
         let guess = self.board.guess_base();
         if let Some(tt) = table_move {
             let extension =
