@@ -68,12 +68,15 @@ worth doing.
   whose king or rook is not standing on its square is dropped, and so is a square that is not
   on the rank a double push crosses, is occupied, has no pawn placed to take there, or has no
   enemy pawn behind it
-- nothing validates the `unsafe` operations but the loads in the net's leaf and the slot a
-  detached board's make takes as a position. `arche-core/Cargo.toml` lists them and
+- nothing validates the `unsafe` operations but the loads in the net's leaf, the slot a
+  detached board's make takes as a position, and a move read as its six bytes.
+  `arche-core/Cargo.toml` lists them and
   denies `unsafe_op_in_unsafe_fn`, so every one of them sits in a block carrying a
   `SAFETY` note, and the `arche` crate forbids unsafe outright. That is the half a compiler
   can check. The other half is Miri, which needs nightly, and a weekly workflow runs it
-  over the net's leaf and a detached board's make and nothing else. Each of the
+  over the net's leaf, a detached board's make and the tests of a move's bytes, and
+  nothing else. Those tests key a few runs of quiets, so the run passes through the
+  ordering's SSE blocks on those runs and no others. Each of the
   generator's six sites,
   and the static exchange gain array's `assume_init`, are ones where a slip is undefined
   behaviour rather than a wrong answer: the captures written through a cursor into the move
@@ -89,7 +92,7 @@ worth doing.
   memory the array does not own, and so is the table's: an index past the length reads past
   its end, and the aligned load faults on an address that is not aligned. So is the move
   read as its six bytes for a quiet's code and for the plain quiet's test, which reads a byte
-  nothing wrote if a move ever gains padding. So are the net's
+  nothing wrote if a move ever gains padding (the Miri run makes both reads). So are the net's
   two: its AVX2 leaf called on a processor without the instructions, and a load past the
   end of its lanes or weights. So are the two of the make's AVX2 instance: the call on a
   processor without the instructions, and its copy of a slot 32 bytes at a time, which
