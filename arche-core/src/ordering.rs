@@ -549,7 +549,9 @@ impl MoveOrdering {
         // quiet table's move goes ahead of them
         let head = match quiet_table {
             None => {
-                if losing > 0 {
+                // quiescence's lists are mostly captures alone, with no
+                // block to move
+                if losing > 0 && captures < len {
                     moves.copy_within(captures..len, front);
                 }
                 0
@@ -1793,6 +1795,24 @@ mod order {
             assert!(front > 0, "{fen}");
             let band = moves[front..].iter().any(|m| m.capture.is_some());
             assert!(table_move.is_some() || band, "{fen}");
+        }
+    }
+
+    // the least block there is to move: one quiet, which goes ahead of the
+    // losing capture, behind a front or with none
+    #[test]
+    fn one_quiet_moves_up_ahead_of_a_losing_capture() {
+        let board = Board::from_fen(CAPTURES).unwrap();
+        let generated = board.generate_moves();
+        let [pawn, queen, losing, quiet] =
+            ["e4d5", "h5d5", "h5h7", "g1f1"].map(|name| named(&generated, name));
+        for front in [&[pawn, queen][..], &[]] {
+            let mut moves = crate::board::MoveList::from_slice(front);
+            moves.extend_from_slice(&[losing, quiet]);
+            let ordered = MoveOrdering::new().order(&board, &mut moves, None, Some(0), u8::MAX);
+            assert_eq!((ordered.front, ordered.losing), (front.len(), 1));
+            assert_eq!(&moves[..front.len()], front);
+            assert_eq!(&moves[front.len()..], &[quiet, losing]);
         }
     }
 
