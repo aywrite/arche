@@ -6,8 +6,9 @@ use arche_core::Clock;
 use arche_core::Color;
 use std::time::Duration;
 
-/// The `Move Overhead` option's default in milliseconds, held back from every
-/// budget. Fifty covers a local interface; a network costs more.
+/// The `Move Overhead` option's default in milliseconds, held back from
+/// every budget, or as much of it as `OVERHEAD_SHARE_PERCENT` allows. Fifty
+/// covers a local interface; a network costs more.
 pub const DEFAULT_MOVE_OVERHEAD_MS: u64 = 50;
 
 /// The moves a side is taken to have left when the time control does not
@@ -63,6 +64,25 @@ const SHARE_PERCENT: u64 = 81;
 /// already under way uses it, since the soft line still reads the share.
 const LIMIT_SHARES: u32 = 3;
 const LIMIT_CLOCK_PERCENT: u64 = 25;
+
+/// The most of a share, or of the limit's part of the clock, that the
+/// overhead is taken to cost. Without a bound it took all of any share under
+/// it, which with no increment is every share on a clock under about 1,240 ms
+/// at the first searched move and 620 ms from move 60, and each of those
+/// moves was played in a millisecond. A half changes nothing where the share
+/// is twice the overhead. Taking the overhead off the clock before the share
+/// is worked out lengthens most moves by 45 to 48 ms at every control, and
+/// with 50 ms lost a move and four fifths of each share spent it ran out of
+/// time in a model of 40 moves in 4 seconds.
+const OVERHEAD_SHARE_PERCENT: u64 = 50;
+
+/// How many overheads a move on a game clock leaves unplanned: the share and
+/// the limit are at most `MAX_CLOCK_PERCENT` of the clock past them, and the
+/// minimum inside them. One would cover the move being planned. But where the
+/// wait is as long as the increment the clock never recovers, and in a model
+/// of 10+0.1 with 100 ms lost a move and an overhead of 100 a game kept one
+/// ran out at its 85th move and kept three at its 280th.
+const OVERHEADS_KEPT: u64 = 3;
 
 /// Searched even on a spent clock, so that a legal move comes back.
 const MIN_BUDGET_MS: u64 = 1;
@@ -124,24 +144,30 @@ impl TimeControl {
     }
 
     /// How long to search for, or `None` for no time limit, less the
-    /// overhead. A move time is `Fixed`; a share worked out from the clock is
-    /// a guess the search may spend less of, with a limit past it that a
-    /// depth under way may run on to.
+    /// overhead or the part of it a share gives up. A move time is `Fixed`; a
+    /// share worked out from the clock is a guess the search may spend less
+    /// of, with a limit past it that a depth under way may run on to.
     pub fn budget(&self, overhead: u64) -> Option<Clock> {
         if self.infinite {
             return None;
         }
-        let less_overhead =
-            |millis: u64| Duration::from_millis(millis.saturating_sub(overhead).max(MIN_BUDGET_MS));
+        let at_least_the_minimum = |millis: u64| Duration::from_millis(millis.max(MIN_BUDGET_MS));
+        let less_overhead = |millis: u64| at_least_the_minimum(millis.saturating_sub(overhead));
         match (self.move_time, self.time, self.increment) {
             (Some(move_time), _, _) => Some(Clock::Fixed(less_overhead(move_time))),
             (None, Some(time), increment) => {
-                let share = less_overhead(percent(
+                let kept = overhead.saturating_mul(OVERHEADS_KEPT);
+                let fits = percent(time.saturating_sub(kept), MAX_CLOCK_PERCENT);
+                let part_less_overhead = |millis: u64| {
+                    let held_back = overhead.min(percent(millis, OVERHEAD_SHARE_PERCENT));
+                    at_least_the_minimum((millis - held_back).min(fits))
+                };
+                let share = part_less_overhead(percent(
                     self.clock_share(time, increment.unwrap_or(0)),
                     SHARE_PERCENT,
                 ));
                 let limit = (share * LIMIT_SHARES)
-                    .min(less_overhead(percent(time, LIMIT_CLOCK_PERCENT)))
+                    .min(part_less_overhead(percent(time, LIMIT_CLOCK_PERCENT)))
                     .max(share);
                 Some(Clock::Share { share, limit })
             }
@@ -390,14 +416,17 @@ mod tests {
             increment: Some(100),
             ..clock(200)
         };
-        // 33% of 200 is 66, which is less than 200 / 20 + 75; 81% of it
-        assert_eq!(millis(&nearly_spent), Some(3));
+        // 33% of 200 is 66, which is less than 200 / 20 + 75; 81% of it is
+        // 53 and the overhead would take half, but only 33% of the 50 past
+        // three overheads may be planned
+        assert_eq!(millis(&nearly_spent), Some(16));
         let a_little_more = TimeControl {
             increment: Some(100),
             ..clock(300)
         };
-        // 300 / 20 + 75 is 90, which is under the 99 the cap allows
-        assert_eq!(millis(&a_little_more), Some(22));
+        // 300 / 20 + 75 is 90, which is under the 99 the cap allows;
+        // 81% of it is 72, and the overhead takes half
+        assert_eq!(millis(&a_little_more), Some(36));
     }
 
     fn limit_millis(control: &TimeControl) -> Option<u64> {
@@ -476,6 +505,114 @@ mod tests {
             },
         ] {
             assert_eq!(millis(&control), Some(MIN_BUDGET_MS), "{:?}", control);
+        }
+    }
+
+    #[test]
+    fn the_overhead_takes_no_more_than_half_of_a_share() {
+        // the whole overhead off each of these shares left one millisecond
+        let fast = TimeControl {
+            increment: Some(10),
+            ..clock(1_000)
+        };
+        // 81% of 1000 / 20 + 7 is 46, less half; the limit is three of them
+        assert_eq!(millis(&fast), Some(23));
+        assert_eq!(limit_millis(&fast), Some(69));
+        // 81% of 600 / 10 is 48, less half
+        let late = TimeControl {
+            game: GameMoves { first: 9, now: 60 },
+            ..clock(600)
+        };
+        assert_eq!(millis(&late), Some(24));
+        // 81% of 2000 / 40 is 40, less half
+        let many_to_go = TimeControl {
+            moves_to_go: Some(40),
+            ..clock(2_000)
+        };
+        assert_eq!(millis(&many_to_go), Some(20));
+    }
+
+    #[test]
+    fn a_share_of_twice_the_overhead_gives_up_the_whole_of_it() {
+        // 81% of 2480 / 20 is 100: less 50, and no step on either side
+        assert_eq!(millis(&clock(2_480)), Some(50));
+        assert_eq!(millis(&clock(2_460)), Some(50));
+        // 81% of 2600 / 20 is 105, less 50
+        assert_eq!(millis(&clock(2_600)), Some(55));
+    }
+
+    #[test]
+    fn a_move_and_its_overhead_fit_in_a_clock_two_past_the_overhead() {
+        // the whole limit spent and the whole overhead lost after it, at the
+        // late horizon and with increments and counts that ask for the most
+        for overhead in [10, DEFAULT_MOVE_OVERHEAD_MS, 500] {
+            for left in [2, 3, 5, 10, 50, 100, 1_000, 60_000] {
+                for increment in [0, 10, 100, 10_000] {
+                    for moves_to_go in [None, Some(1), Some(2), Some(40)] {
+                        let control = TimeControl {
+                            increment: Some(increment),
+                            moves_to_go,
+                            game: GameMoves { first: 9, now: 60 },
+                            ..clock(overhead + left)
+                        };
+                        let limit = control.budget(overhead).unwrap().deadline();
+                        assert!(
+                            (limit.as_millis() as u64) < left,
+                            "{:?} may run {:?} with an overhead of {}",
+                            control,
+                            limit,
+                            overhead
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_wait_as_long_as_the_increment_does_not_run_the_clock_out() {
+        // every share spent whole and the increment lost after it, for
+        // longer than nearly any game
+        for (time, increment) in [(10_000, 100), (60_000, 1_000)] {
+            let mut left = time;
+            for now in 9..209 {
+                let control = TimeControl {
+                    increment: Some(increment),
+                    game: GameMoves { first: 9, now },
+                    ..clock(left)
+                };
+                let spent = millis_at(&control, increment).unwrap() + increment;
+                assert!(spent < left, "{} of {} at move {}", spent, left, now);
+                left = left - spent + increment;
+            }
+        }
+    }
+
+    #[test]
+    fn a_clock_inside_three_overheads_gets_the_minimum_and_nothing_past_it() {
+        for time in [0, 1, 49, 50, 51, 150] {
+            let control = TimeControl {
+                increment: Some(1_000),
+                moves_to_go: Some(1),
+                ..clock(time)
+            };
+            assert_eq!(millis(&control), Some(MIN_BUDGET_MS), "{}", time);
+            assert_eq!(limit_millis(&control), Some(MIN_BUDGET_MS), "{}", time);
+        }
+    }
+
+    #[test]
+    fn forty_moves_are_reached_with_the_overhead_lost_on_every_one() {
+        // the overhead is half of this clock, and every share is spent whole
+        let mut left = 4_000;
+        for moves in (1..=40).rev() {
+            let control = TimeControl {
+                moves_to_go: Some(moves),
+                ..clock(left)
+            };
+            let spent = millis(&control).unwrap() + DEFAULT_MOVE_OVERHEAD_MS;
+            assert!(spent < left, "{} of {} with {} to go", spent, left, moves);
+            left -= spent;
         }
     }
 

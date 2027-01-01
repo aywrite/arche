@@ -34,7 +34,8 @@ const _: () = assert!(HASH_DEFAULT_MB >= HASH_MIN_MB && HASH_DEFAULT_MB <= HASH_
 
 /// The `Move Overhead` option's range, in milliseconds. Zero suits an
 /// interface on the same machine. Five seconds is more than a network needs,
-/// and asking for it at 1+0 leaves the floor a spent clock gets.
+/// and asking for it leaves the floor a spent clock gets on any clock under
+/// fifteen.
 const OVERHEAD_MIN_MS: u64 = 0;
 const OVERHEAD_MAX_MS: u64 = 5_000;
 

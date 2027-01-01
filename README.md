@@ -83,10 +83,12 @@ what it settled for; `setoption name Hash value <megabytes>` gives it one of ano
 1 and 16384MB, and `setoption name Clear Hash` empties the one it has without resizing it. It
 searches on one thread and says so, so a `Threads` of anything but one is reported and then
 ignored. `setoption name Move Overhead value <milliseconds>` says how much of each budget to
-hold back for the wait between the search answering and the interface having the move. It
-takes 0 to 5000 and starts at 50, which suits an interface on this machine rather than one
-across a network. `setoption name Debug Log File value <path>` appends every line the engine
-reads and says to that file, marked `>>` and `<<`, and an empty value or `<empty>` closes it.
+hold back for the wait between the search answering and the interface having the move. A
+`movetime` gives up the whole of it, and a share of the clock no more than half of itself until
+the clock is nearly spent. It takes 0 to 5000 and starts at 50, which suits an interface on
+this machine rather than one across a network. `setoption name Debug Log File value <path>`
+appends every line the engine reads and says to that file, marked `>>` and `<<`, and an empty
+value or `<empty>` closes it.
 
 ## Strength
 
