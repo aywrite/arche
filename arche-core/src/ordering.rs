@@ -152,6 +152,9 @@ pub(crate) struct MoveOrdering {
     /// A killer not legal at the node reading it is simply not in that
     /// node's list.
     killers: [[Option<Play>; 2]; MAX_PLY as usize],
+    /// Each ply's killers as the quiet keying compares them, written when
+    /// a cutoff changes the killers and read at every keying.
+    killer_keys: [KillerKeys; MAX_PLY as usize],
     history: History,
     /// The continuation table, cutoffs against tries as `history` keeps
     /// them, indexed by the side to move, the previous move's piece and to
@@ -177,6 +180,7 @@ impl MoveOrdering {
             keys: [0; MOVE_LIST_INLINE],
             sorted: [Play::NOWHERE; MOVE_LIST_INLINE],
             killers: [[None; 2]; MAX_PLY as usize],
+            killer_keys: [KillerKeys::NONE; MAX_PLY as usize],
             history: [[[0; 64]; 64]; 2],
             continuation: vec![0; CONTINUATION_LEN].into_boxed_slice(),
             line: [NO_PREVIOUS; MAX_PLY as usize],
@@ -190,6 +194,7 @@ impl MoveOrdering {
     /// being searched now, and the iterations of one deepening share them.
     pub(crate) fn forget(&mut self) {
         self.killers.fill([None; 2]);
+        self.killer_keys.fill(KillerKeys::NONE);
         for side in self.history.iter_mut() {
             for from in side.iter_mut() {
                 from.fill(0);
@@ -286,6 +291,7 @@ impl MoveOrdering {
         if killers[0] != Some(*m) {
             killers[1] = killers[0];
             killers[0] = Some(*m);
+            self.killer_keys[ply].push(m);
         }
         // d², held to the bound: a step wider than the bound would carry
         // an entry past it. Only the rail plus a chain of check extensions
@@ -774,54 +780,39 @@ impl MoveOrdering {
         depth: u8,
     ) -> usize {
         let run = rest.len() - losing;
+        let ranks = self.killer_keys[ply];
+        #[cfg(debug_assertions)]
+        assert_eq!(ranks, KillerKeys::of(self.killers[ply]));
+        #[cfg(debug_assertions)]
         let killers = self.killers[ply];
         let history = &self.history[board.active_color as usize];
         let continuation = self
             .continuation_base(board.active_color, ply, depth)
             .map(|base| &self.continuation[base..base + CONTINUATION_BLOCK]);
-        // the zeros stand in where the slower path below reads a block
+        // the zeros stand in where a node has no block
         let block = continuation.unwrap_or(&NO_CONTINUATION);
         let keys = &mut self.quiet_keys[ply];
         let orig = &mut self.quiet_orig[ply];
         orig[..run].copy_from_slice(&rest[..run]);
-        if killers
-            .iter()
-            .all(|k| k.is_none_or(|k| named_by_its_squares(&k)))
-        {
-            // a killer is the only quiet on its squares, so a quiet's key is
-            // its entries unless its index is a killer's, when it is the
-            // killer's rank: two compares, and three reads under a block or
-            // one without. The history is read and never written here
-            let ranks = KillerRanks::of(killers);
-            let flat = history.as_flattened();
-            // a node with no block keys the butterfly entries alone, in a
-            // loop that reads nothing else
-            if continuation.is_some() {
-                let fours =
-                    key_fours::<true>(flat, block, board, &ranks, &rest[..run], &mut keys[..run]);
-                for i in fours..run {
-                    let index = history_index(&rest[i]);
-                    keys[i] = pack_quiet(ranks.entry::<true>(flat, block, board, index), i);
-                }
-            } else {
-                let fours =
-                    key_fours::<false>(flat, block, board, &ranks, &rest[..run], &mut keys[..run]);
-                for i in fours..run {
-                    let index = history_index(&rest[i]);
-                    keys[i] = pack_quiet(ranks.entry::<false>(flat, block, board, index), i);
-                }
+        // a quiet is a killer when its squares, its promotion and its castle
+        // flag are the killer's, which is the whole move for a quiet. Its
+        // key is then the killer's rank, else its entries: three reads
+        // under a block or one without. The history is read and never
+        // written here
+        let flat = history.as_flattened();
+        // a node with no block keys the butterfly entries alone, in a loop
+        // that reads nothing else
+        if continuation.is_some() {
+            let fours =
+                key_fours::<true>(flat, block, board, &ranks, &rest[..run], &mut keys[..run]);
+            for i in fours..run {
+                keys[i] = pack_quiet(ranks.entry::<true>(flat, block, board, &rest[i]), i);
             }
         } else {
-            for (i, m) in rest[..run].iter().enumerate() {
-                let bonus = if killers[0] == Some(*m) {
-                    QUIET_KILLER[0]
-                } else if killers[1] == Some(*m) {
-                    QUIET_KILLER[1]
-                } else {
-                    history[(m.from & 63) as usize][(m.to & 63) as usize]
-                        + continued(block, board, m)
-                };
-                keys[i] = pack_quiet(bonus, i);
+            let fours =
+                key_fours::<false>(flat, block, board, &ranks, &rest[..run], &mut keys[..run]);
+            for i in fours..run {
+                keys[i] = pack_quiet(ranks.entry::<false>(flat, block, board, &rest[i]), i);
             }
         }
         keys[run..run + 4].fill(i32::MAX);
@@ -1039,20 +1030,6 @@ fn continued_at(block: &[i16], board: &Position, index: usize) -> i32 {
     i32::from(block[row << 6 | index & 63])
 }
 
-/// Whether a killer's squares name it among the quiets of any list: no
-/// promotion push and no castle can go from its square to its square, so
-/// the only quiet a list can hold on that journey is the killer itself.
-/// A promotion push is one rank onto the last, and a castle is the king's
-/// two squares from its starting square.
-#[inline(always)]
-fn named_by_its_squares(k: &Play) -> bool {
-    let (from, to) = (k.from, k.to);
-    let promotes =
-        (48..56).contains(&from) && to == from + 8 || (8..16).contains(&from) && to + 8 == from;
-    let castles = (from == 4 || from == 60) && (to == from + 2 || to + 2 == from);
-    k.promote.is_none() && !k.castle && !promotes && !castles
-}
-
 /// A quiet's key: the bonus above its place, smallest first.
 #[inline(always)]
 fn pack_quiet(bonus: i32, place: usize) -> i32 {
@@ -1134,22 +1111,24 @@ fn key_fours<const CONTINUED: bool>(
     history: &[i32],
     block: &[i16],
     board: &Position,
-    ranks: &KillerRanks,
+    ranks: &KillerKeys,
     quiets: &[Play],
     keys: &mut [i32],
 ) -> usize {
     use core::arch::x86_64::{
-        __m128i, _mm_add_epi32, _mm_and_si128, _mm_blendv_epi8, _mm_cmpeq_epi32,
-        _mm_cvtepu16_epi32, _mm_cvtsi128_si32, _mm_extract_epi32, _mm_loadu_si128,
-        _mm_maddubs_epi16, _mm_or_si128, _mm_set1_epi8, _mm_set1_epi16, _mm_set1_epi32,
-        _mm_setr_epi8, _mm_setr_epi32, _mm_shuffle_epi8, _mm_slli_epi32, _mm_storeu_si128,
-        _mm_sub_epi32,
+        __m128i, _mm_add_epi32, _mm_and_si128, _mm_blendv_epi8, _mm_cmpeq_epi32, _mm_cvtsi128_si32,
+        _mm_extract_epi32, _mm_loadu_si128, _mm_maddubs_epi16, _mm_or_si128, _mm_set1_epi16,
+        _mm_set1_epi32, _mm_setr_epi8, _mm_setr_epi32, _mm_shuffle_epi8, _mm_slli_epi32,
+        _mm_storeu_si128, _mm_sub_epi32,
     };
     // the moves are read as bytes, so a move has to be six of them with
     // no padding, and the squares are found where the compiler put them
     const _: () = assert!(size_of::<Play>() == 6);
-    const F: i8 = core::mem::offset_of!(Play, from) as i8;
-    const T: i8 = core::mem::offset_of!(Play, to) as i8;
+    const _: () = assert!(align_of::<Play>() == 1);
+    const F: i8 = CODE_BYTES[0] as i8;
+    const T: i8 = CODE_BYTES[1] as i8;
+    const P: i8 = CODE_BYTES[2] as i8;
+    const C: i8 = CODE_BYTES[3] as i8;
     assert!(keys.len() >= quiets.len());
     assert!(history.len() == 64 * 64);
     let table = history.as_ptr();
@@ -1159,20 +1138,21 @@ fn key_fours<const CONTINUED: bool>(
     // need. Each step reads the 24 bytes of four moves of `quiets` (at the
     // first move and eight bytes on) and writes four keys, both inside the
     // slices while `i + 4` is within them; a move is six initialised bytes
-    // (the assert above). An index is a from square times 64 and a to
+    // (the asserts above). An index is a from square times 64 and a to
     // square, each masked to six bits, so under 4,096, the table's size
     unsafe {
-        // the first two moves' squares from the low sixteen bytes, the
-        // other two from the sixteen that start eight bytes in
+        // each move's code, a lane a move: the first two moves' bytes from
+        // the low sixteen, the other two from the sixteen that start eight
+        // bytes in
         let low = _mm_setr_epi8(
             F,
             T,
+            P,
+            C,
             F + 6,
             T + 6,
-            -1,
-            -1,
-            -1,
-            -1,
+            P + 6,
+            C + 6,
             -1,
             -1,
             -1,
@@ -1187,35 +1167,34 @@ fn key_fours<const CONTINUED: bool>(
             -1,
             -1,
             -1,
+            -1,
+            -1,
+            -1,
+            -1,
             F + 4,
             T + 4,
+            P + 4,
+            C + 4,
             F + 10,
             T + 10,
-            -1,
-            -1,
-            -1,
-            -1,
-            -1,
-            -1,
-            -1,
-            -1,
+            P + 10,
+            C + 10,
         );
-        let square = _mm_set1_epi8(63);
-        // from times 64 plus to, for each byte pair
+        // the two squares of each lane, six bits each
+        let square = _mm_set1_epi32(0x3f3f);
+        // from times 64 plus to, for each lane's low byte pair; the high
+        // pair is masked to zero, so the lane is the index
         let weights = _mm_set1_epi16(0x0140);
         let four = _mm_set1_epi32(4);
-        let killer_index = ranks.index.map(|index| _mm_set1_epi32(index));
+        let killer_code = ranks.code.map(|code| _mm_set1_epi32(code as i32));
         let killer_rank = QUIET_KILLER.map(|rank| _mm_set1_epi32(rank));
         let mut place = _mm_setr_epi32(0, 1, 2, 3);
         while i + 4 <= quiets.len() {
             let at = quiets.as_ptr().add(i).cast::<u8>();
             let first = _mm_loadu_si128(at.cast::<__m128i>());
             let last = _mm_loadu_si128(at.add(8).cast::<__m128i>());
-            let squares = _mm_and_si128(
-                _mm_or_si128(_mm_shuffle_epi8(first, low), _mm_shuffle_epi8(last, high)),
-                square,
-            );
-            let index = _mm_cvtepu16_epi32(_mm_maddubs_epi16(squares, weights));
+            let code = _mm_or_si128(_mm_shuffle_epi8(first, low), _mm_shuffle_epi8(last, high));
+            let index = _mm_maddubs_epi16(_mm_and_si128(code, square), weights);
             let lanes = [
                 _mm_cvtsi128_si32(index) as usize,
                 _mm_extract_epi32::<1>(index) as usize,
@@ -1235,11 +1214,10 @@ fn key_fours<const CONTINUED: bool>(
                 entry(lanes[2]),
                 entry(lanes[3]),
             );
-            // a lane whose index is a killer's takes the killer's rank, the
-            // first killer last as in `entry`; no two quiets share an index
-            // on this path
+            // a lane whose code is a killer's takes the killer's rank; the
+            // two killers are two moves, so no lane is both
             for k in (0..2).rev() {
-                let is_killer = _mm_cmpeq_epi32(index, killer_index[k]);
+                let is_killer = _mm_cmpeq_epi32(code, killer_code[k]);
                 entries = _mm_blendv_epi8(entries, killer_rank[k], is_killer);
             }
             // the place less the entry above it, as `pack_quiet` makes it
@@ -1258,46 +1236,105 @@ fn key_fours<const CONTINUED: bool>(
     _: &[i32],
     _: &[i16],
     _: &Position,
-    _: &KillerRanks,
+    _: &KillerKeys,
     _: &[Play],
     _: &mut [i32],
 ) -> usize {
     0
 }
 
-/// The two killers as the quiet keying reads them: the index each one's
-/// entry has in the side's history, flattened. An empty slot holds an
-/// index no move has, so nothing matches it. Each keys at its
-/// `QUIET_KILLER` rank.
-struct KillerRanks {
+/// Where the four bytes of a quiet's code stand in a move: the from square,
+/// the to square, the promotion and the castle flag.
+const CODE_BYTES: [usize; 4] = [
+    core::mem::offset_of!(Play, from),
+    core::mem::offset_of!(Play, to),
+    core::mem::offset_of!(Play, promote),
+    core::mem::offset_of!(Play, castle),
+];
+
+/// A quiet's code: its squares, its promotion and its castle flag as the
+/// move holds them, a byte each. Two quiets with one code are one move,
+/// since a quiet captures nothing and is not en passant.
+#[inline(always)]
+fn quiet_code(m: &Play) -> u32 {
+    const _: () = assert!(size_of::<Play>() == 6);
+    const _: () = assert!(align_of::<Play>() == 1);
+    // SAFETY: a move is six fields of one byte each (the asserts above), so
+    // it has no padding and every byte is initialised
+    let bytes: [u8; 6] = unsafe { core::mem::transmute(*m) };
+    u32::from_le_bytes(CODE_BYTES.map(|at| bytes[at]))
+}
+
+/// A code no quiet has: a castle flag is zero or one.
+const NO_CODE: u32 = u32::MAX;
+
+/// The two killers of a ply as the quiet keying reads them: each one's code
+/// and the index its entry has in the side's history, flattened. An empty
+/// slot holds a code and an index no move has, so nothing matches it. Each
+/// keys at its `QUIET_KILLER` rank.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct KillerKeys {
+    code: [u32; 2],
     index: [i32; 2],
 }
 
 /// Past every index a move can have.
 const NO_KILLER: i32 = 64 * 64;
 
-impl KillerRanks {
+impl KillerKeys {
+    const NONE: KillerKeys = KillerKeys {
+        code: [NO_CODE; 2],
+        index: [NO_KILLER; 2],
+    };
+
+    /// One killer's code and index. A move marked en passant is no quiet
+    /// of any run, and takes the empty slot's.
     #[inline(always)]
-    fn of(killers: [Option<Play>; 2]) -> Self {
-        let index = |k: Option<Play>| k.map_or(NO_KILLER, |k| history_index(&k) as i32);
-        Self {
-            index: [index(killers[0]), index(killers[1])],
+    fn one(k: &Play) -> (u32, i32) {
+        if k.en_passant || k.capture.is_some() {
+            (NO_CODE, NO_KILLER)
+        } else {
+            (quiet_code(k), history_index(k) as i32)
         }
     }
 
-    /// What a quiet whose entry sits at `index` keys at: a killer's rank
-    /// when the index is one of theirs, else its two entries.
+    /// A new first killer: the old first shifts down, as the killers do.
+    #[inline(always)]
+    fn push(&mut self, m: &Play) {
+        let (code, index) = Self::one(m);
+        *self = KillerKeys {
+            code: [code, self.code[0]],
+            index: [index, self.index[0]],
+        };
+    }
+
+    /// The keys of a ply's killers from the killers themselves, which is
+    /// what the debug build holds the kept ones to.
+    #[cfg(debug_assertions)]
+    fn of(killers: [Option<Play>; 2]) -> Self {
+        let one = |k: Option<Play>| k.map_or((NO_CODE, NO_KILLER), |k| Self::one(&k));
+        let (first, second) = (one(killers[0]), one(killers[1]));
+        Self {
+            code: [first.0, second.0],
+            index: [first.1, second.1],
+        }
+    }
+
+    /// What a quiet keys at: a killer's rank when it is one, else its two
+    /// entries. The index is compared first, since it is made for the read
+    /// anyway, and the code only where it matches.
     #[inline(always)]
     fn entry<const CONTINUED: bool>(
         &self,
         history: &[i32],
         block: &[i16],
         board: &Position,
-        index: usize,
+        m: &Play,
     ) -> i32 {
-        if index == self.index[0] as usize {
+        let index = history_index(m);
+        if index == self.index[0] as usize && quiet_code(m) == self.code[0] {
             QUIET_KILLER[0]
-        } else if index == self.index[1] as usize {
+        } else if index == self.index[1] as usize && quiet_code(m) == self.code[1] {
             QUIET_KILLER[1]
         } else if CONTINUED {
             history[index] + continued_at(block, board, index)
@@ -2008,6 +2045,130 @@ mod memory {
         assert_eq!(ordering.killers[4], [None, None]);
     }
 
+    // a quiet's code tells it from every other quiet on its squares: the
+    // four promotions of one push, and a castle from the king's own move
+    #[test]
+    fn a_quiets_code_is_the_whole_move() {
+        use super::{NO_CODE, quiet_code};
+        use crate::misc::PromotePiece;
+        let mut codes = vec![
+            quiet_code(&Play::new(52, 60, None, None, false, false)),
+            quiet_code(&Play::new(60, 62, None, None, false, false)),
+            quiet_code(&Play::new(60, 62, None, None, false, true)),
+            quiet_code(&Play::new(62, 60, None, None, false, false)),
+        ];
+        for promote in PromotePiece::VARIANTS {
+            codes.push(quiet_code(&Play::new(
+                52,
+                60,
+                None,
+                Some(promote),
+                false,
+                false,
+            )));
+        }
+        assert!(!codes.contains(&NO_CODE));
+        let distinct: std::collections::HashSet<u32> = codes.iter().copied().collect();
+        assert_eq!(distinct.len(), codes.len());
+        assert_eq!(
+            quiet_code(&quiet(12, 28)),
+            quiet_code(&Play::new(12, 28, None, None, false, false))
+        );
+    }
+
+    // a promotion push and a castle as the two killers, each of which
+    // shares its squares with other quiets of the list (the push's three
+    // other promotions, and none for the castle here): each keys at its
+    // rank and the others by their history, on the keyed path as on the
+    // sorted one
+    #[test]
+    fn a_killer_that_shares_its_squares_is_told_whole() {
+        const PUSH: &str = "8/P5k1/8/8/8/8/8/R3K2R w KQ - 0 1";
+        let board = Board::from_fen(PUSH).unwrap();
+        let generated = board.generate_moves();
+        let knight = *generated
+            .iter()
+            .find(|m| m.promote == Some(crate::misc::PromotePiece::Knight))
+            .expect("the pawn promotes");
+        let castle = *generated.iter().find(|m| m.castle).expect("a castle");
+        let mut ordering = MoveOrdering::new();
+        ordering.cutoff(&board, Color::White, &castle, &[], 3, 4);
+        ordering.cutoff(&board, Color::White, &knight, &[], 3, 4);
+        assert_eq!(ordering.killers[3], [Some(knight), Some(castle)]);
+        let mut sorted = generated.clone();
+        ordering.order_quiets(&board, &mut sorted[..], 0, 3, 1);
+        let mut keyed = generated.clone();
+        let run = ordering.key_quiets(&board, &mut keyed[..], 0, 3, 1);
+        ordering.sort_rest(&mut keyed[..run], 0, 3);
+        assert_eq!(&sorted[..], &keyed[..]);
+        assert_eq!(&keyed[..2], &[knight, castle]);
+        // the same with picks before the sort, which move the keys' moves
+        let mut picked = generated.clone();
+        let run = ordering.key_quiets(&board, &mut picked[..], 0, 3, 1);
+        for t in 0..3 {
+            ordering.pick(&mut picked[..run], t, 3);
+        }
+        ordering.sort_rest(&mut picked[..run], 3, 3);
+        assert_eq!(&sorted[..], &picked[..]);
+        // the same on parts of the list that split into fours at each of
+        // the four places, so that the promotions also fall after the last
+        // whole four, where the moves are keyed one by one, and with the
+        // push as either killer
+        for push_first in [true, false] {
+            if !push_first {
+                ordering.cutoff(&board, Color::White, &castle, &[], 3, 4);
+                assert_eq!(ordering.killers[3], [Some(castle), Some(knight)]);
+            }
+            for start in 0..4 {
+                for end in start + 1..=generated.len() {
+                    let mut sorted = generated[start..end].to_vec();
+                    ordering.order_quiets(&board, &mut sorted, 0, 3, 1);
+                    let mut keyed = generated[start..end].to_vec();
+                    let run = ordering.key_quiets(&board, &mut keyed, 0, 3, 1);
+                    ordering.sort_rest(&mut keyed[..run], 0, 3);
+                    assert_eq!(sorted, keyed, "{start}..{end}, push first {push_first}");
+                }
+            }
+        }
+    }
+
+    // four made up quiets with squares past the board key as the squares
+    // under them do, four at a time as one by one: the fours mask each
+    // square to six bits before their unchecked read of the history
+    #[test]
+    fn a_square_past_the_board_keys_as_the_square_under_it() {
+        let board = Board::new();
+        let mut ordering = MoveOrdering::new();
+        // taught at another ply, so neither is a killer where they are keyed
+        ordering.cutoff(&board, Color::White, &quiet(12, 28), &[], 1, 4);
+        ordering.cutoff(&board, Color::White, &quiet(13, 29), &[], 1, 3);
+        let four = [
+            quiet(64 + 12, 28),
+            quiet(13, 64 + 29),
+            quiet(128 + 12, 192 + 28),
+            quiet(192 + 13, 128 + 29),
+        ];
+        // each alone, which no build keys in a four
+        let alone = four.map(|m| {
+            ordering.key_quiets(&board, &mut [m], 0, 0, 1);
+            ordering.quiet_keys[0][0]
+        });
+        assert_eq!(
+            alone,
+            [
+                -16 << PLACE_BITS,
+                -9 << PLACE_BITS,
+                -16 << PLACE_BITS,
+                -9 << PLACE_BITS
+            ]
+        );
+        let mut run = four;
+        ordering.key_quiets(&board, &mut run, 0, 0, 1);
+        for (place, key) in alone.iter().enumerate() {
+            assert_eq!(ordering.quiet_keys[0][place], key + place as i32);
+        }
+    }
+
     #[test]
     fn a_capture_cutoff_touches_neither_memory() {
         let mut ordering = MoveOrdering::new();
@@ -2097,6 +2258,7 @@ mod memory {
                 .all(|before| *before == super::NO_PREVIOUS)
         );
         assert_eq!(ordering.killers[2], [None, None]);
+        assert_eq!(ordering.killer_keys[2], super::KillerKeys::NONE);
         assert_eq!(ordering.history[Color::White as usize][8][16], 0);
         // a marked down entry goes with the rest of them
         assert_eq!(ordering.history[Color::White as usize][9][17], 0);
