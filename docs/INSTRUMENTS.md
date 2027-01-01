@@ -234,15 +234,15 @@ and `cost` is the nodes the scout spent. A fail high prints `-` in the
 `reference` and `label` columns.
 
 `skipped` is the pruning rules'. A move at depth four and up whose node's
-evaluation stands the skip's margin under beta, and a quiet at depth one to
-three that either shallow rule drops, are never scouted, so a sampled skip is
-recorded where the loop passes it over, with a cost and a reduction of zero, and
-replayed as a fail low would be. Its `searched` count stands one past the index,
-as a scouted row's does, because that was the attention model's feature when the
-skip read one (ledgers printed before 25 September 2026 have the index there
-instead). The recorder makes and unmakes the skipped move around the record, and
-a move that turns out illegal is not recorded, because the skip denied it
-nothing.
+evaluation stands the skip's margin under beta (outside a window on a mate
+score), and a quiet at depth one to three that either shallow rule drops, are
+never scouted, so a sampled skip is recorded where the loop passes it over, with
+a cost and a reduction of zero, and replayed as a fail low would be. Its
+`searched` count stands one past the index, as a scouted row's does, because
+that was the attention model's feature when the skip read one (ledgers printed
+before 25 September 2026 have the index there instead). The recorder makes and
+unmakes the skipped move around the record, and a move that turns out illegal is
+not recorded, because the skip denied it nothing.
 
 A skipped row at depth one to three is a shallow rule's and one at four or more
 is the margin's, since the margin decides from four and both shallow rules stop
@@ -258,10 +258,12 @@ do not pool them. Which way the extra ply biases the depth one rate has not
 been measured.
 
 The sampling is the census's. Only a late quiet at a node deep enough to reduce
-offers a scout (a reduced losing capture is not recorded), so the stream is
-sparser than the census's, and every fail low kept costs a reference search in
-the replay. A threshold chosen off these rows wants reading back on rows it was
-not chosen on, from other games.
+offers a scout (a reduced losing capture is not recorded, and neither is a scout
+in a window on a mate score, which the replay could not label since it counts
+mate distance from its own root), so the stream is sparser than the census's,
+and every fail low kept costs a reference search in the replay. A threshold
+chosen off these rows wants reading back on rows it was not chosen on, from
+other games.
 
 The run ends with a line per depth: the scouts (skipped rows are counted apart,
 so the fail low share keeps its denominator), the skipped count, the fail low
@@ -302,9 +304,10 @@ frees more or less than that. A keyword given twice is refused, so a pair is
 one word; the same switch twice and a third switch are refused too. Where one
 switch of a pair is only ever asked under the other (`adaptive_null_move` under
 `null_move`; `queen_delta_margin` under `delta_margin`; `deep_reductions`,
-`late_move_pruning`, `losing_capture_reductions`, `improving_reductions` and
-`reduction_table` under `late_move_reductions`), the pair searches as many
-nodes as the outer single, position by position, which a test holds.
+`late_move_pruning`, `losing_capture_reductions`, `improving_reductions`,
+`mate_window_reductions` and `reduction_table` under `late_move_reductions`),
+the pair searches as many nodes as the outer single, position by position,
+which a test holds.
 
 **`off` absent means both sides are the default**, which the header says as
 `off none`. That run is the null, and it is the one to take first (see the end
