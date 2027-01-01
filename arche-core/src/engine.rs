@@ -314,6 +314,21 @@ impl FailSoft {
         Reached::Neither
     }
 
+    /// Whether every move searched so far, one at least, is answered by a
+    /// mate against the side to move.
+    #[inline(always)]
+    pub(crate) fn only_mated(&self) -> bool {
+        self.best < -CHECKMATE_THRESHOLD && self.best_move.is_some()
+    }
+
+    /// The best score set by hand, for a test of the rules that has no
+    /// search behind it.
+    #[cfg(test)]
+    pub(crate) fn hold(&mut self, m: Play, score: Score) {
+        self.best = score;
+        self.best_move = Some(m);
+    }
+
     /// Whether a move raised alpha: the answer is then a score or a floor
     /// rather than a ceiling.
     #[inline(always)]
@@ -699,6 +714,10 @@ search_config! {
     /// the history is the butterfly table alone. It does nothing with
     /// `move_memory` off.
     continuation_history: true,
+    /// Whether the rules that drop a move unsearched wait until the node has
+    /// searched one that is not answered by a mate. Off, a node can answer
+    /// that it is mated on the moves it searched alone.
+    mated_node_exemption: true,
 }
 
 /// What to do with a draw tainted score: one stored by a search that read

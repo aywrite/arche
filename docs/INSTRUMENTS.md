@@ -236,13 +236,14 @@ and `cost` is the nodes the scout spent. A fail high prints `-` in the
 `skipped` is the pruning rules'. A move at depth four and up whose node's
 evaluation stands the skip's margin under beta (outside a window on a mate
 score), and a quiet at depth one to three that either shallow rule drops, are
-never scouted, so a sampled skip is recorded where the loop passes it over, with
-a cost and a reduction of zero, and replayed as a fail low would be. Its
-`searched` count stands one past the index, as a scouted row's does, because
-that was the attention model's feature when the skip read one (ledgers printed
-before 25 September 2026 have the index there instead). The recorder makes and
-unmakes the skipped move around the record, and a move that turns out illegal is
-not recorded, because the skip denied it nothing.
+not scouted unless every move the node has searched is answered by a mate, so a
+sampled skip is recorded where the loop passes it over, with a cost and a
+reduction of zero, and replayed as a fail low would be. Its `searched` count
+stands one past the index, as a scouted row's does, because that was the
+attention model's feature when the skip read one (ledgers printed before 25
+September 2026 have the index there instead). The recorder makes and unmakes the
+skipped move around the record, and a move that turns out illegal is not
+recorded, because the skip denied it nothing.
 
 A skipped row at depth one to three is a shallow rule's and one at four or more
 is the margin's, since the margin decides from four and both shallow rules stop

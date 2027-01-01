@@ -2134,6 +2134,72 @@ mod search {
         }
     }
 
+    /// The first move black searches here is answered by a mate. Quiet
+    /// futility dropped every quiet behind it, the defences among them, so
+    /// the node said it was mated and the table kept that. Under the
+    /// exemption it searches on until a move is not.
+    #[test]
+    fn a_node_that_dropped_its_defences_does_not_say_it_is_mated() {
+        let fen = "qn1kr2r/1pRbb3/pP2Q2p/P2pP1pP/3N1p2/3B4/3B1PP1/R5K1 b - - 1 1";
+        let asked = |config, depth| {
+            let board = Board::from_fen(fen).unwrap();
+            let mut e = AlphaBeta::with_config(board, 1 << 20, config);
+            let mut at = |alpha| match e.alpha_beta(
+                alpha,
+                alpha + 1,
+                depth,
+                true,
+                RootBounds::Neither,
+                None,
+            ) {
+                Ok(value) => value.score,
+                Err(_) => panic!("an unlimited search aborted"),
+            };
+            // an ordinary window, then the window a mate elsewhere would
+            // ask, which the entry the first stored answers
+            (at(0), at(-29_998))
+        };
+        let without = SearchConfig::without("mated_node_exemption")
+            .expect("a switch")
+            .config();
+        // at depth four the node has no table move and is searched at three,
+        // so the entry it stores is too shallow for the second question
+        for depth in 2..=4 {
+            let (ordinary, mating) = asked(without, depth);
+            assert_eq!(ordinary, -29_998, "at depth {depth}");
+            assert_eq!(mating == -29_998, depth < 4, "{mating} at depth {depth}");
+            let (ordinary, mating) = asked(SearchConfig::default(), depth);
+            assert!(
+                !crate::value::is_mate(ordinary),
+                "depth {depth} answered {ordinary}"
+            );
+            assert!(mating > -29_998, "depth {depth} answered {mating}");
+        }
+    }
+
+    /// Six of black's replies to the knight's move here are not met by a
+    /// mate. The full search behind that move's probe dropped them and
+    /// answered that black was mated, the wider windows after it cut on the
+    /// stored ceiling, and depth five reported a mate in two.
+    #[test]
+    fn a_false_mate_does_not_reach_the_root() {
+        let fen = "1b3rk1/1pr2ppp/p7/8/bP2Q3/P3PN1P/1B3PP1/3R2K1 w - - 0 5";
+        let mates = |config| {
+            let board = Board::from_fen(fen).unwrap();
+            let mut e = AlphaBeta::with_config(board, TABLE_BYTES, config);
+            let mut mates = 0;
+            e.iterative_deepening_search(SearchParameters::to_depth(6), |_, result, _, _| {
+                mates += usize::from(crate::value::is_mate(result.score));
+            });
+            mates
+        };
+        let without = SearchConfig::without("mated_node_exemption")
+            .expect("a switch")
+            .config();
+        assert!(mates(without) > 0, "the position no longer shows the fault");
+        assert_eq!(mates(SearchConfig::default()), 0);
+    }
+
     #[test]
     fn a_clock_that_runs_out_mid_deepening_still_answers_with_a_move() {
         // the one clock in the suite that is not already spent, so the only
