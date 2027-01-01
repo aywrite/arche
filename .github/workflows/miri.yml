@@ -1,8 +1,9 @@
 name: Miri
 
-# Runs the tests of the net's leaf and of a detached board's make under Miri,
-# which reports undefined behaviour the processor lets pass. The rest of the
-# engine's unsafe is not covered; docs/ROADMAP.md lists it.
+# Runs the tests of the net's leaf, of a detached board's make and of a move
+# read as its six bytes under Miri, which reports undefined behaviour the
+# processor lets pass. The rest of the engine's unsafe is not covered;
+# docs/ROADMAP.md lists it.
 #
 # Its own workflow because of the schedule: it takes minutes and the unsafe
 # changes rarely, so a pull request runs it only when it changes this file.
@@ -47,7 +48,7 @@ jobs:
     # that matches nothing passes. Naming bash turns pipefail on, since Miri
     # can report a leak after the tests have passed, and without -q grep reads
     # to the end rather than closing the pipe on tee
-    - name: Run the net's leaf and a detached board's make under Miri
+    - name: Run the net's leaf, a detached board's make and a move's bytes under Miri
       shell: bash
       run: |
-        cargo +nightly miri test --locked -p arche-core --lib -- leaf_forms a_detached_board_leaves | tee /dev/stderr | grep -F "test result: ok. 3 passed" > /dev/null
+        cargo +nightly miri test --locked -p arche-core --lib -- leaf_forms a_detached_board_leaves a_plain_quiet_is_told a_quiets_code_is a_killer_that_shares a_square_past_the_board | tee /dev/stderr | grep -F "test result: ok. 7 passed" > /dev/null
