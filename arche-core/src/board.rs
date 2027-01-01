@@ -39,6 +39,17 @@ pub(crate) struct CheckInfo {
     blockers: u64,
 }
 
+impl CheckInfo {
+    /// Whether a shielding piece's move takes it off the line it shields.
+    /// `gives_check_from` makes the same two tests inline.
+    #[cold]
+    #[inline(never)]
+    fn leaves_the_line(&self, m: &Play) -> bool {
+        BETWEEN[self.king as usize][m.to as usize] & (1u64 << m.from) == 0
+            && BETWEEN[self.king as usize][m.from as usize] & (1u64 << m.to) == 0
+    }
+}
+
 /// The captures of a list while it is generated, written straight into the
 /// list. The cursor and the count are kept apart from any buffer so that
 /// they stay in registers.
@@ -2459,6 +2470,35 @@ impl Position {
         answer
     }
 
+    /// `gives_check_with` for a quiet that does not promote, castle or take
+    /// en passant: the mover's row of the table read at the to square, and
+    /// the lines only where the mover shields one.
+    #[inline(always)]
+    pub(crate) fn plain_quiet_checks(&self, info: &CheckInfo, m: &Play) -> bool {
+        debug_assert!(m.is_plain_quiet());
+        let answer = match self.get_piece_index(m.from) {
+            None => self.gives_check_unplaced(m),
+            Some(piece) => {
+                info.squares[piece as usize] >> (m.to & 63) & 1 != 0
+                    || info.blockers >> (m.from & 63) & 1 != 0 && info.leaves_the_line(m)
+            }
+        };
+        debug_assert_eq!(
+            answer,
+            self.gives_check(m),
+            "the check table disagrees on {m}"
+        );
+        answer
+    }
+
+    /// `gives_check` for a move whose from square is empty, which only a
+    /// test's made up move has.
+    #[cold]
+    #[inline(never)]
+    fn gives_check_unplaced(&self, m: &Play) -> bool {
+        self.gives_check(m)
+    }
+
     #[inline(always)]
     fn gives_check_from(&self, info: &CheckInfo, m: &Play) -> bool {
         if m.castle || m.en_passant || m.promote.is_some() {
@@ -2470,6 +2510,7 @@ impl Position {
         if info.squares[piece as usize] & (1u64 << m.to) != 0 {
             return true;
         }
+        // `CheckInfo::leaves_the_line` is these two line tests out of line
         info.blockers & (1u64 << m.from) != 0
             && BETWEEN[info.king as usize][m.to as usize] & (1u64 << m.from) == 0
             && BETWEEN[info.king as usize][m.from as usize] & (1u64 << m.to) == 0

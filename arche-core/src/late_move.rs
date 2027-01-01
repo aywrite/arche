@@ -474,8 +474,20 @@ impl Shallow {
 /// check is never seen at all, where a scouted one is seen shallower.
 /// `Shallow::skips` asks it of each move, and once the rules are on for the
 /// rest of the node the lazy quiet ordering keeps the moves it accepts.
-#[inline]
+#[inline(always)]
 pub(crate) fn survives_shallow(board: &Position, info: &CheckInfo, m: &Play) -> bool {
+    // a plain quiet, which is nearly every move asked, is answered from
+    // the table with no test of its kind but the one compare
+    if m.is_plain_quiet() {
+        return board.plain_quiet_checks(info, m);
+    }
+    survives_shallow_whole(board, info, m)
+}
+
+/// `survives_shallow` for a move of any kind.
+#[cold]
+#[inline(never)]
+fn survives_shallow_whole(board: &Position, info: &CheckInfo, m: &Play) -> bool {
     m.promote.is_some() || board.gives_check_with(info, m)
 }
 

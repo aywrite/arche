@@ -978,14 +978,22 @@ impl MoveOrdering {
         depth: u8,
         survives: impl Fn(&Play) -> bool,
     ) -> usize {
+        #[cfg(debug_assertions)]
+        let expected = kept_one_by_one(run, 0, &survives);
         let mut kept = 0;
-        for j in 0..run.len() {
-            let m = run[j];
-            if survives(&m) {
-                run.swap(kept, j);
-                kept += 1;
-            }
+        let mut left = surviving(run, 0, &survives);
+        while left != 0 {
+            let j = left.trailing_zeros() as usize;
+            left &= left - 1;
+            run.swap(kept, j);
+            kept += 1;
         }
+        #[cfg(debug_assertions)]
+        assert_eq!(
+            (&expected.0[..], expected.1),
+            (&run[..], kept),
+            "the kept run"
+        );
         if kept > 1 {
             let run = &mut run[..kept];
             self.key_quiets(board, run, 0, ply, depth);
@@ -1006,17 +1014,24 @@ impl MoveOrdering {
         survives: impl Fn(&Play) -> bool,
     ) -> usize {
         let keys = &mut self.quiet_keys[ply];
-        let len = run.len();
         // survivors to the front of [t..), carrying their keys
+        #[cfg(debug_assertions)]
+        let expected = kept_one_by_one(run, t, &survives);
         let mut kept = t;
-        for j in t..len {
-            let m = run[j];
-            if survives(&m) {
-                keys.swap(kept, j);
-                run.swap(kept, j);
-                kept += 1;
-            }
+        let mut left = surviving(run, t, &survives);
+        while left != 0 {
+            let j = left.trailing_zeros() as usize;
+            left &= left - 1;
+            keys.swap(kept, j);
+            run.swap(kept, j);
+            kept += 1;
         }
+        #[cfg(debug_assertions)]
+        assert_eq!(
+            (&expected.0[..], expected.1),
+            (&run[..], kept),
+            "the kept run"
+        );
         // the survivors in key order
         for i in t + 1..kept {
             let k = keys[i];
@@ -1032,6 +1047,41 @@ impl MoveOrdering {
         }
         kept
     }
+}
+
+/// The moves of the run from `t` on that `survives` accepts, a bit a place.
+/// The answers are taken in one pass that moves nothing, so the pass holds
+/// only what the test reads, and the few survivors are moved after it.
+#[inline(never)]
+fn surviving(run: &[Play], t: usize, survives: &impl Fn(&Play) -> bool) -> u64 {
+    debug_assert!(run.len() <= MOVE_LIST_INLINE);
+    let mut bits = 0;
+    for (j, m) in run.iter().enumerate().skip(t) {
+        if survives(m) {
+            bits |= 1 << (j & 63);
+        }
+    }
+    bits
+}
+
+/// What the two keepers leave of the run before any sort, with each move
+/// asked and moved in turn: the debug build's check of `surviving`.
+#[cfg(debug_assertions)]
+fn kept_one_by_one(
+    run: &[Play],
+    t: usize,
+    survives: &impl Fn(&Play) -> bool,
+) -> (Vec<Play>, usize) {
+    let mut run = run.to_vec();
+    let mut kept = t;
+    for j in t..run.len() {
+        let m = run[j];
+        if survives(&m) {
+            run.swap(kept, j);
+            kept += 1;
+        }
+    }
+    (run, kept)
 }
 
 /// What the memories say at one node: this ply's killers, the side to
@@ -2009,6 +2059,78 @@ mod order {
         assert_eq!(run, [second, first]);
         let keys = &ordering.quiet_keys[0];
         assert_eq!(keys[..2], [1 - (16 << super::PLACE_BITS), 0]);
+    }
+
+    /// Every quiet of every position of the three suites, and of every
+    /// position one move on from each: the shallow filter's answer, which a
+    /// plain quiet takes from two bits of the node's check table, is the
+    /// promotion test and the board's own check test.
+    #[test]
+    fn the_shallow_filter_keeps_the_promotions_and_the_checks() {
+        let suites = [
+            include_str!("../bench.epd"),
+            include_str!("../tactics.epd"),
+            include_str!("../strategy.epd"),
+        ];
+        let (mut asked, mut plain, mut kept) = (0, 0, 0);
+        let mut ask = |board: &Board| {
+            let info = board.check_info();
+            for m in quiets(&board.generate_moves()) {
+                let survives = crate::late_move::survives_shallow(board, &info, &m);
+                assert_eq!(
+                    survives,
+                    m.promote.is_some() || board.gives_check(&m),
+                    "{} {m}",
+                    board.to_fen()
+                );
+                asked += 1;
+                plain += usize::from(m.is_plain_quiet());
+                kept += usize::from(survives);
+            }
+        };
+        for line in suites.iter().flat_map(|s| s.lines()) {
+            let fields: Vec<&str> = line.split_whitespace().take(4).collect();
+            if fields.len() < 4 {
+                continue;
+            }
+            let Ok(mut board) = Board::from_fen(&format!("{} 0 1", fields.join(" "))) else {
+                continue;
+            };
+            ask(&board);
+            for m in board.generate_moves().iter() {
+                if board.make_move(m) {
+                    ask(&board);
+                    board.undo_move();
+                }
+            }
+        }
+        assert!(asked > 400_000, "only {asked} quiets were asked");
+        assert!(kept > 10_000 && plain < asked, "{kept} kept, {plain} plain");
+    }
+
+    // the answers that are not the mover's own square: a shielding piece
+    // that leaves its line and one that steps along it, toward the king
+    // and away from it, a castle, whose check is the rook's, and a
+    // promotion
+    #[test]
+    fn the_shallow_filter_answers_for_a_shield_a_castle_and_a_promotion() {
+        let kept = |fen: &str, name: &str| {
+            let board = Board::from_fen(fen).unwrap();
+            let m = named(&board.generate_moves(), name);
+            crate::late_move::survives_shallow(&board, &board.check_info(), &m)
+        };
+        const SHIELD: &str = "4k3/8/8/8/4B3/8/8/4RK2 w - - 0 1";
+        assert!(kept(SHIELD, "e4b7"));
+        const ALONG: &str = "4k3/8/8/8/4P3/8/8/4RK2 w - - 0 1";
+        assert!(!kept(ALONG, "e4e5"));
+        assert!(!kept(ALONG, "f1g1"));
+        const AWAY: &str = "4R3/8/8/8/4P3/8/8/4k2K w - - 0 1";
+        assert!(!kept(AWAY, "e4e5"));
+        const CASTLE: &str = "5k2/8/8/8/8/8/8/4K2R w K - 0 1";
+        assert!(kept(CASTLE, "e1g1"));
+        const PUSH: &str = "8/P6k/8/8/8/8/8/K7 w - - 0 1";
+        assert!(kept(PUSH, "a7a8n"));
+        assert!(!kept(PUSH, "a1b1"));
     }
 
     #[test]

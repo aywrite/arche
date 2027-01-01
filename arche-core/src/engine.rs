@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2022-2026 Andrew Wright
 
-use crate::board::{Board, GuessBase, MOVE_LIST_INLINE, MoveList, Unplayable};
+use crate::board::{Board, GuessBase, MOVE_LIST_INLINE, MoveList, Position, Unplayable};
 use crate::census;
 use crate::effort;
 use crate::eval;
@@ -2913,7 +2913,9 @@ impl AlphaBeta {
                     })
                 {
                     let end = moves.len() - quiets.losing;
-                    let board = &self.board;
+                    // the position itself, so the filter reads its squares
+                    // without finding the board's slot at every move
+                    let board: &Position = &self.board;
                     let info = *rules.check.get_or_insert_with(|| board.check_info());
                     let survives = |m: &Play| late_move::survives_shallow(board, &info, m);
                     #[cfg(debug_assertions)]
@@ -2985,7 +2987,7 @@ impl AlphaBeta {
                         .then_some(rules)
                 })
             {
-                let board = &self.board;
+                let board: &Position = &self.board;
                 let info = *rules.check.get_or_insert_with(|| board.check_info());
                 // the promotions and the checks, a handful at most, which
                 // `keep_unskippable` sorts by insertion
