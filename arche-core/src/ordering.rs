@@ -167,11 +167,10 @@ pub(crate) struct MoveOrdering {
     /// reads the entry one ply above its own.
     line: [u16; MAX_PLY as usize],
     /// The quiet run's packed keys at each ply, kept as the search picks
-    /// from it, and the run in generated order, which a key's place
-    /// indexes. Per ply because the picking spans the node's child
-    /// searches.
+    /// from it, each beside its move: the key at a place of the run is the
+    /// key of the move there. Per ply because the picking spans the node's
+    /// child searches.
     quiet_keys: Box<[[i32; QUIET_KEYS]; MAX_PLY as usize]>,
-    quiet_orig: Box<[[Play; MOVE_LIST_INLINE]; MAX_PLY as usize]>,
 }
 
 impl MoveOrdering {
@@ -185,7 +184,6 @@ impl MoveOrdering {
             continuation: vec![0; CONTINUATION_LEN].into_boxed_slice(),
             line: [NO_PREVIOUS; MAX_PLY as usize],
             quiet_keys: Box::new([[0; QUIET_KEYS]; MAX_PLY as usize]),
-            quiet_orig: Box::new([[Play::NOWHERE; MOVE_LIST_INLINE]; MAX_PLY as usize]),
         }
     }
 
@@ -792,8 +790,6 @@ impl MoveOrdering {
         // the zeros stand in where a node has no block
         let block = continuation.unwrap_or(&NO_CONTINUATION);
         let keys = &mut self.quiet_keys[ply];
-        let orig = &mut self.quiet_orig[ply];
-        orig[..run].copy_from_slice(&rest[..run]);
         // a quiet is a killer when its squares, its promotion and its castle
         // flag are the killer's, which is the whole move for a quiet. Its
         // key is then the killer's rank, else its entries: three reads
@@ -855,46 +851,58 @@ impl MoveOrdering {
         run.swap(t, best);
     }
 
-    /// Sort the run from `t` on whole.
+    /// Sort the run from `t` on whole. Each key from `t` on has to stand
+    /// at its move's place, as the keying, the picks and the keepers leave
+    /// them. The moves are read from a copy of the rest taken here and not
+    /// at the keying, since most keyed runs are never sorted.
     #[inline(never)]
     pub(crate) fn sort_rest(&mut self, run: &mut [Play], t: usize, ply: usize) {
         let len = run.len();
-        let orig = &self.quiet_orig[ply];
+        let held = &mut self.sorted;
+        #[cfg(debug_assertions)]
+        let expected = {
+            let mut pairs: Vec<(i32, Play)> = self.quiet_keys[ply][t..len]
+                .iter()
+                .copied()
+                .zip(run[t..].iter().copied())
+                .collect();
+            pairs.sort_unstable_by_key(|pair| pair.0);
+            pairs
+        };
         // a short rest goes by rank: a key's place is the count of the keys
         // under it. Nothing reads the keys after this, so they are left
         // unsorted
         if len - t <= RANK_SORT_MAX {
             let keys = &self.quiet_keys[ply];
             let rest = &mut run[t..];
-            for &key in &keys[t..len] {
-                rest[keys_under(keys, key, t, len)] = orig[(key & PLACE_MASK as i32) as usize];
+            let held = &mut held[..rest.len()];
+            held.copy_from_slice(rest);
+            for (m, &key) in held.iter().zip(&keys[t..len]) {
+                rest[keys_under(keys, key, t, len)] = *m;
             }
-            #[cfg(debug_assertions)]
-            {
-                let mut sorted = keys[t..len].to_vec();
-                sorted.sort_unstable();
-                for (m, key) in rest.iter().zip(&sorted) {
-                    assert_eq!(
-                        *m,
-                        orig[(key & PLACE_MASK as i32) as usize],
-                        "the rank sort"
-                    );
+        } else {
+            // a long one sorts its keys, and a key's low bits name the
+            // place its move is held at
+            let keys = &mut self.quiet_keys[ply][t..len];
+            for (m, key) in run[t..].iter().zip(keys.iter()) {
+                held[(key & PLACE_MASK as i32) as usize] = *m;
+            }
+            for i in 1..keys.len() {
+                let k = keys[i];
+                let mut j = i;
+                while j > 0 && keys[j - 1] > k {
+                    keys[j] = keys[j - 1];
+                    j -= 1;
                 }
+                keys[j] = k;
             }
-            return;
-        }
-        let keys = &mut self.quiet_keys[ply][t..len];
-        for i in 1..keys.len() {
-            let k = keys[i];
-            let mut j = i;
-            while j > 0 && keys[j - 1] > k {
-                keys[j] = keys[j - 1];
-                j -= 1;
+            for (slot, key) in run[t..].iter_mut().zip(keys.iter()) {
+                *slot = held[(key & PLACE_MASK as i32) as usize];
             }
-            keys[j] = k;
         }
-        for (slot, key) in run[t..].iter_mut().zip(keys.iter()) {
-            *slot = orig[(key & PLACE_MASK as i32) as usize];
+        #[cfg(debug_assertions)]
+        for (m, pair) in run[t..].iter().zip(&expected) {
+            assert_eq!(*m, pair.1, "the sorted rest");
         }
     }
 
@@ -1842,6 +1850,29 @@ mod order {
             assert!(kept > 1 && kept < generated.len(), "keep {keep}");
             assert_eq!(&first[..kept_first], &whole[..kept], "keep {keep}");
         }
+    }
+
+    // a rest too long for the rank sort, taken after two picks, which have
+    // moved two moves away from the places their keys were made at
+    #[test]
+    fn a_long_rest_sorts_as_the_whole_sort_does() {
+        let board = Board::from_fen(crate::board::fens::KIWIPETE).unwrap();
+        let generated = quiets(&board.generate_moves());
+        assert!(generated.len() > super::RANK_SORT_MAX + 2);
+        let mut ordering = MoveOrdering::new();
+        for (name, depth) in [("a2a3", 3), ("e2d1", 5), ("h1f1", 4), ("f3g3", 2)] {
+            let m = named(&generated, name);
+            ordering.cutoff(&board, Color::White, &m, &[], 1, depth);
+        }
+        let mut sorted = generated.clone();
+        ordering.order_quiets(&board, &mut sorted, 0, 0, 3);
+        let mut picked = generated.clone();
+        let run = ordering.key_quiets(&board, &mut picked, 0, 0, 3);
+        for t in 0..2 {
+            ordering.pick(&mut picked[..run], t, 0);
+        }
+        ordering.sort_rest(&mut picked[..run], 2, 0);
+        assert_eq!(sorted, picked);
     }
 
     #[test]
