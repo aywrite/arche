@@ -7,10 +7,11 @@
 //!
 //! The list is ordered in two stages. `order_split` sorts the table's move
 //! and the captures and leaves the quiet moves in generated order between
-//! the two capture bands. The search keys the quiet moves (`key_quiets`) only
-//! when it reaches the first of them, and orders them only as far as it
-//! reads: `pick` selects the first few, then `sort_rest` sorts what is left,
-//! or once a shallow skip rule turns on, `keep_unskippable` keeps only the
+//! the two capture bands. The search keys the quiet moves
+//! (`key_quiets_and_pick`) only when it reaches the first of them, and
+//! orders them only as far as it reads: the keying makes the first pick,
+//! `pick` selects the next few, then `sort_rest` sorts what is left, or
+//! once a shallow skip rule turns on, `keep_unskippable` keeps only the
 //! moves it would still search. Where such a rule is already on when the
 //! search reaches the quiets, `keep_and_order` keeps those moves first and
 //! keys them alone. A node the reduction ledger watches has its
@@ -779,12 +780,44 @@ impl MoveOrdering {
         ply: usize,
         depth: u8,
     ) -> usize {
+        self.key_run(board, rest, losing, ply, depth, false)
+    }
+
+    /// `key_quiets` and then `pick` at the run's first place, as one pass:
+    /// the least key is kept as the keys are made, and a key just made
+    /// holds its own place in its low bits, so the first pick scans
+    /// nothing.
+    #[inline]
+    pub(crate) fn key_quiets_and_pick(
+        &mut self,
+        board: &Position,
+        rest: &mut [Play],
+        losing: usize,
+        ply: usize,
+        depth: u8,
+    ) -> usize {
+        self.key_run(board, rest, losing, ply, depth, true)
+    }
+
+    /// The keying behind `key_quiets` and `key_quiets_and_pick`, which
+    /// differ in the one exchange at its end.
+    #[inline(never)]
+    fn key_run(
+        &mut self,
+        board: &Position,
+        rest: &mut [Play],
+        losing: usize,
+        ply: usize,
+        depth: u8,
+        pick: bool,
+    ) -> usize {
         let run = rest.len() - losing;
         let ranks = self.killer_keys[ply];
         #[cfg(debug_assertions)]
         assert_eq!(ranks, KillerKeys::of(self.killers[ply]));
         #[cfg(debug_assertions)]
         let killers = self.killers[ply];
+        let mut least;
         let history = &self.history[board.active_color as usize];
         let continuation = self
             .continuation_base(board.active_color, ply, depth)
@@ -801,16 +834,22 @@ impl MoveOrdering {
         // a node with no block keys the butterfly entries alone, in a loop
         // that reads nothing else
         if continuation.is_some() {
-            let fours =
+            let (fours, under) =
                 key_fours::<true>(flat, block, board, &ranks, &rest[..run], &mut keys[..run]);
+            least = under;
             for i in fours..run {
-                keys[i] = pack_quiet(ranks.entry::<true>(flat, block, board, &rest[i]), i);
+                let key = pack_quiet(ranks.entry::<true>(flat, block, board, &rest[i]), i);
+                keys[i] = key;
+                least = least.min(key);
             }
         } else {
-            let fours =
+            let (fours, under) =
                 key_fours::<false>(flat, block, board, &ranks, &rest[..run], &mut keys[..run]);
+            least = under;
             for i in fours..run {
-                keys[i] = pack_quiet(ranks.entry::<false>(flat, block, board, &rest[i]), i);
+                let key = pack_quiet(ranks.entry::<false>(flat, block, board, &rest[i]), i);
+                keys[i] = key;
+                least = least.min(key);
             }
         }
         keys[run..run + 4].fill(i32::MAX);
@@ -832,6 +871,22 @@ impl MoveOrdering {
                 };
                 assert_eq!(keys[i], pack_quiet(bonus, i), "{m} at {i}");
             }
+            assert_eq!(
+                Some(least),
+                keys[..run].iter().copied().min().or(Some(i32::MAX)),
+                "the least key kept while keying"
+            );
+        }
+        // the first pick: a key's low bits are the place it was made at
+        if pick && run > 1 {
+            let best = (least & PLACE_MASK as i32) as usize;
+            debug_assert_eq!(
+                Some(best),
+                (0..run).min_by_key(|&j| keys[j]),
+                "the first pick is not the least key"
+            );
+            keys.swap(0, best);
+            rest.swap(0, best);
         }
         run
     }
@@ -1112,9 +1167,9 @@ fn least_from(keys: &[i32; QUIET_KEYS], t: usize, len: usize) -> usize {
 }
 
 /// Key the run's quiets four at a time, as far as whole fours go, by their
-/// two history entries or a killer's rank, and return how many were keyed.
-/// The entries are read one by one; only the indexes are computed four at
-/// a time.
+/// two history entries or a killer's rank, and return how many were keyed
+/// and the least of their keys (`i32::MAX` for none). The entries are read
+/// one by one; only the indexes are computed four at a time.
 #[cfg(all(target_arch = "x86_64", target_feature = "sse4.1"))]
 #[inline(always)]
 fn key_fours<const CONTINUED: bool>(
@@ -1124,12 +1179,12 @@ fn key_fours<const CONTINUED: bool>(
     ranks: &KillerKeys,
     quiets: &[Play],
     keys: &mut [i32],
-) -> usize {
+) -> (usize, i32) {
     use core::arch::x86_64::{
         __m128i, _mm_add_epi32, _mm_and_si128, _mm_blendv_epi8, _mm_cmpeq_epi32, _mm_cvtsi128_si32,
-        _mm_extract_epi32, _mm_loadu_si128, _mm_maddubs_epi16, _mm_or_si128, _mm_set1_epi16,
-        _mm_set1_epi32, _mm_setr_epi8, _mm_setr_epi32, _mm_shuffle_epi8, _mm_slli_epi32,
-        _mm_storeu_si128, _mm_sub_epi32,
+        _mm_extract_epi32, _mm_loadu_si128, _mm_maddubs_epi16, _mm_min_epi32, _mm_or_si128,
+        _mm_set1_epi16, _mm_set1_epi32, _mm_setr_epi8, _mm_setr_epi32, _mm_shuffle_epi8,
+        _mm_shuffle_epi32, _mm_slli_epi32, _mm_storeu_si128, _mm_sub_epi32,
     };
     // the moves are read as bytes, so a move has to be six of them with
     // no padding, and the squares are found where the compiler put them
@@ -1143,6 +1198,7 @@ fn key_fours<const CONTINUED: bool>(
     assert!(history.len() == 64 * 64);
     let table = history.as_ptr();
     let mut i = 0;
+    let least;
     // SAFETY: the cfg on this function checks that the build enables
     // sse4.1, which implies the ssse3 the byte shuffle and the multiply-add
     // need. Each step reads the 24 bytes of four moves of `quiets` (at the
@@ -1199,6 +1255,7 @@ fn key_fours<const CONTINUED: bool>(
         let killer_code = ranks.code.map(|code| _mm_set1_epi32(code as i32));
         let killer_rank = QUIET_KILLER.map(|rank| _mm_set1_epi32(rank));
         let mut place = _mm_setr_epi32(0, 1, 2, 3);
+        let mut under = _mm_set1_epi32(i32::MAX);
         while i + 4 <= quiets.len() {
             let at = quiets.as_ptr().add(i).cast::<u8>();
             let first = _mm_loadu_si128(at.cast::<__m128i>());
@@ -1233,11 +1290,15 @@ fn key_fours<const CONTINUED: bool>(
             // the place less the entry above it, as `pack_quiet` makes it
             let key = _mm_sub_epi32(place, _mm_slli_epi32::<6>(entries));
             _mm_storeu_si128(keys.as_mut_ptr().add(i).cast::<__m128i>(), key);
+            under = _mm_min_epi32(under, key);
             place = _mm_add_epi32(place, four);
             i += 4;
         }
+        under = _mm_min_epi32(under, _mm_shuffle_epi32::<0b01_00_11_10>(under));
+        under = _mm_min_epi32(under, _mm_shuffle_epi32::<0b10_11_00_01>(under));
+        least = _mm_cvtsi128_si32(under);
     }
-    i
+    (i, least)
 }
 
 #[cfg(not(all(target_arch = "x86_64", target_feature = "sse4.1")))]
@@ -1249,8 +1310,8 @@ fn key_fours<const CONTINUED: bool>(
     _: &KillerKeys,
     _: &[Play],
     _: &mut [i32],
-) -> usize {
-    0
+) -> (usize, i32) {
+    (0, i32::MAX)
 }
 
 /// Where the four bytes of a quiet's code stand in a move: the from square,
@@ -1893,6 +1954,61 @@ mod order {
         }
         ordering.sort_rest(&mut picked[..run], 2, 0);
         assert_eq!(sorted, picked);
+    }
+
+    // the keying's own first pick against the keying and then the pick, on
+    // runs of every length the fours and the tail split differently: with
+    // nothing known (every key ties but for its place), with a history, and
+    // with a killer its squares name and one they do not (the castle)
+    #[test]
+    fn the_first_pick_the_keying_makes_is_the_pick_at_the_first_place() {
+        let board = Board::from_fen(crate::board::fens::KIWIPETE).unwrap();
+        let generated = quiets(&board.generate_moves());
+        let mut ordering = MoveOrdering::new();
+        let mut taught = 0;
+        for teach in [
+            None,
+            Some(("b2b3", 3)),
+            Some(("e1g1", 4)),
+            Some(("g2g4", 2)),
+        ] {
+            if let Some((name, depth)) = teach {
+                let m = named(&generated, name);
+                let tried: Vec<Play> = generated.iter().take(taught).copied().collect();
+                ordering.cutoff(&board, Color::White, &m, &tried, 0, depth);
+                taught += 3;
+            }
+            for len in 1..=generated.len() {
+                for start in [0, generated.len() - len] {
+                    let run = &generated[start..start + len];
+                    let mut apart = run.to_vec();
+                    ordering.key_quiets(&board, &mut apart, 0, 0, 3);
+                    ordering.pick(&mut apart, 0, 0);
+                    let keys = ordering.quiet_keys[0][..len].to_vec();
+                    let mut fused = run.to_vec();
+                    ordering.key_quiets_and_pick(&board, &mut fused, 0, 0, 3);
+                    assert_eq!(apart, fused, "{len} from {start}");
+                    assert_eq!(keys, ordering.quiet_keys[0][..len], "{len} from {start}");
+                }
+            }
+        }
+    }
+
+    // a run of exactly two whose second move is the better one: the keying
+    // brings it to the front, and its key with it
+    #[test]
+    fn the_keying_picks_the_second_of_a_run_of_two() {
+        let board = Board::new();
+        let generated = board.generate_moves();
+        let (first, second) = (named(&generated, "a2a3"), named(&generated, "h2h3"));
+        let mut ordering = MoveOrdering::new();
+        // taught at another ply, so it ranks by its history
+        ordering.cutoff(&board, Color::White, &second, &[], 1, 4);
+        let mut run = [first, second];
+        assert_eq!(ordering.key_quiets_and_pick(&board, &mut run, 0, 0, 3), 2);
+        assert_eq!(run, [second, first]);
+        let keys = &ordering.quiet_keys[0];
+        assert_eq!(keys[..2], [1 - (16 << super::PLACE_BITS), 0]);
     }
 
     #[test]
