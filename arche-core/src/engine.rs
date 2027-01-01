@@ -2862,10 +2862,11 @@ impl AlphaBeta {
     /// at every place `i`. The front did not cut the node off, so at the
     /// front the quiets are keyed, or sorted whole at a node the ledger
     /// watches, since the ledger records a skipped move at the place the
-    /// full sort gives it. From there one move is picked per place until
-    /// the fourth, when the rest is sorted, or until a shallow rule turns
-    /// on for the rest of the node, when only the moves it would still
-    /// search are kept and the rest of the run is dropped. A node whose
+    /// full sort gives it. The keying makes the first pick itself. From
+    /// there one move is picked per place until the fourth, when the rest
+    /// is sorted, or until a shallow rule turns on for the rest of the
+    /// node, when only the moves it would still search are kept and the
+    /// rest of the run is dropped. A node whose
     /// count rule is still to come on goes on picking past the fourth
     /// rather than sort a run the rule is about to drop. Returns the
     /// place the loop continues from when place `i` opens a dropped run,
@@ -2943,7 +2944,11 @@ impl AlphaBeta {
                     }
                     quiets.filtered = true;
                 } else {
-                    let run = self.ordering.key_quiets(
+                    // no shallow rule is on here, or the arm above would
+                    // have taken the run, so a run of two or more has its
+                    // first pick next, which the keying makes in its own
+                    // pass
+                    let run = self.ordering.key_quiets_and_pick(
                         &self.board,
                         &mut moves[front..],
                         quiets.losing,
@@ -2951,7 +2956,16 @@ impl AlphaBeta {
                         node.depth,
                     );
                     if run > 1 {
-                        quiets.lazy = Some((front + run, 0));
+                        quiets.scored = true;
+                        debug_assert!(
+                            !rules
+                                .as_deref_mut()
+                                .is_some_and(|rules| rules.shallow_active(&self.deciding(), node)),
+                            "a shallow rule came on between the keying and the first pick"
+                        );
+                        quiets.lazy = Some((front + run, 1));
+                        quiets.at = i + 1;
+                        return None;
                     }
                 }
                 quiets.scored = true;
