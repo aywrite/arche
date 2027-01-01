@@ -2893,11 +2893,11 @@ mod search {
     }
 
     #[test]
-    fn the_mate_window_searches_what_the_reference_searches() {
+    fn the_mate_window_searches_what_the_reference_searches_with_its_switch_off() {
         // a zero window inside the mate scores puts every node at a mate
         // edge, so none reduces, where an ordinary window reduces plenty.
         // Depth five puts the grandchildren at the floor with alpha the
-        // mate in hand (`late_move::tests::the_mate_window_stands_the_reduction_down`)
+        // mate in hand (`late_move::tests::the_mate_window_stands_the_reduction_down_with_its_switch_off`)
         let fen = SHARP_MIDDLEGAME;
         let mut e = reducing(Board::from_fen(fen).unwrap());
         let Ok(value) = e.alpha_beta(29_500, 29_501, 5, true, RootBounds::Neither, None) else {
@@ -2927,6 +2927,33 @@ mod search {
             e.nodes,
             cold.nodes
         );
+    }
+
+    /// With its switch on the reduction shrinks the same mate window, and
+    /// the ledger, which records an ordinary window's scouts, takes none of
+    /// these.
+    #[test]
+    fn the_mate_window_reduces_with_its_switch_on_and_the_ledger_leaves_it_out() {
+        let search = |on, alpha| {
+            let mut e = reducing(Board::from_fen(SHARP_MIDDLEGAME).unwrap());
+            e.config.mate_window_reductions = on;
+            e.arm(crate::recorder::Sampler::<crate::reduction::Event>::with_cap(1, 1 << 20));
+            assert!(
+                e.alpha_beta(alpha, alpha + 1, 5, true, RootBounds::Neither, None)
+                    .is_ok()
+            );
+            let taken = e
+                .disarm::<crate::reduction::Event>()
+                .expect("armed")
+                .drain()
+                .taken;
+            (e.nodes, taken.len())
+        };
+        let (reduced, recorded) = search(true, 29_500);
+        let (whole, _) = search(false, 29_500);
+        assert!(reduced < whole, "{reduced} against {whole}");
+        assert_eq!(recorded, 0);
+        assert!(search(true, -1).1 > 0, "the ledger was not armed");
     }
 
     #[test]

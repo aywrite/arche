@@ -832,7 +832,7 @@ mod tests {
                 ("promotions", 445_554),
                 ("middlegame", 651_840),
                 ("sharp middlegame", 423_850),
-                ("bratko kopec 1", 9_080),
+                ("bratko kopec 1", 7_952),
                 ("wac 4", 1_380),
                 ("rook and pawns", 222_216),
                 ("tarrasch", 246_073),

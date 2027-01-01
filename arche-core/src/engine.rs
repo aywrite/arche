@@ -653,6 +653,10 @@ search_config! {
     /// still when the node's static evaluation is not improving. Rides on
     /// `late_move_reductions`.
     improving_reductions: true,
+    /// Whether the late move reduction applies at a node with a mate score
+    /// at either bound, where the rules that prune stand down. Rides on
+    /// `late_move_reductions`.
+    mate_window_reductions: true,
     /// Whether a quiet move at depths one to three is dropped when the
     /// static evaluation plus a margin a ply cannot reach alpha.
     quiet_futility: true,
@@ -951,6 +955,7 @@ mod switches {
             ("late_move_reductions", "late_move_pruning"),
             ("late_move_reductions", "losing_capture_reductions"),
             ("late_move_reductions", "improving_reductions"),
+            ("late_move_reductions", "mate_window_reductions"),
             ("late_move_reductions", "reduction_table"),
         ] {
             assert_ne!(nodes(one(inner).config()), default, "{inner} did nothing");
@@ -1215,8 +1220,8 @@ impl Aspiration {
     ///
     /// The step before the edge keeps mate scores out of the window. Once a
     /// line inside it finds a mate, the zero windows after it are asked at
-    /// that score, where the search prunes and reduces least, and one
-    /// iteration can cost millions of nodes.
+    /// that score, where the search prunes least, and one iteration can cost
+    /// millions of nodes.
     ///
     /// No clamp against the edge: a centre the mate gate let through is
     /// under thirty thousand and the doublings reach four times the width.
@@ -1729,6 +1734,11 @@ impl AlphaBeta {
     /// reduced move left, which is the fen the row carries; the eval is the
     /// reducing node's own, taken for kept events alone by stepping the
     /// staged move back and replaying it.
+    ///
+    /// A scout in a window on a mate score is left out. The replay counts
+    /// mate distance from its own root and the alpha here counts it from the
+    /// search's, so the label could not compare the two, and an evaluation
+    /// beside a mate bound is not a gap in pawns.
     #[cold]
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
@@ -1742,6 +1752,9 @@ impl AlphaBeta {
         scout: Score,
         entered_at: u64,
     ) {
+        if is_mate(alpha) || is_mate(beta) {
+            return;
+        }
         let cost = self.nodes - entered_at;
         let board = &mut self.board;
         let Some(ledger) = self.ledger.as_mut() else {
@@ -3595,7 +3608,7 @@ impl AlphaBeta {
                     Reached::Alpha => {
                         rules.raise(node.answer.alpha);
                         // the dropped moves stay dropped only while alpha is
-                        // short of a mate. The rules admit no node whose beta
+                        // short of a mate. The shallow rules admit no node whose beta
                         // is a mate score, so any mate a survivor finds is at
                         // or above beta and has cut the node off before
                         // reaching here
