@@ -87,7 +87,9 @@ worth doing.
   writes one slot of an uninitialised board. The ordering's SSE blocks
   are too: a load or a store past the keys, the moves or the history table reads or writes
   memory the array does not own, and so is the table's: an index past the length reads past
-  its end, and the aligned load faults on an address that is not aligned. So are the net's
+  its end, and the aligned load faults on an address that is not aligned. So is the move
+  read as its six bytes for a quiet's code, which reads a byte nothing wrote if a move ever
+  gains padding. So are the net's
   two: its AVX2 leaf called on a processor without the instructions, and a load past the
   end of its lanes or weights. So are the two of the make's AVX2 instance: the call on a
   processor without the instructions, and its copy of a slot 32 bytes at a time, which
@@ -505,6 +507,9 @@ since replaced them.
   its four. 0.9% more instructions. The derive reads a field and branches,
   which is the right shape here: the killers are asked about every quiet
   move in a list and a move that differs usually differs in the from square.
+  That was the compare of whole moves. The quiet keying no longer makes it:
+  it tells a killer by a four byte code kept beside the killers, which the
+  vector loop compares a lane a move.
 - Reading the moving piece off the square array at the top of `make_move`,
   so that the pawn board is not consulted as well for the fifty move reset.
   0.2% more instructions: carrying the value across the block costs more
