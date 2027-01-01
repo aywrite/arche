@@ -88,8 +88,8 @@ worth doing.
   are too: a load or a store past the keys, the moves or the history table reads or writes
   memory the array does not own, and so is the table's: an index past the length reads past
   its end, and the aligned load faults on an address that is not aligned. So is the move
-  read as its six bytes for a quiet's code, which reads a byte nothing wrote if a move ever
-  gains padding. So are the net's
+  read as its six bytes for a quiet's code and for the plain quiet's test, which reads a byte
+  nothing wrote if a move ever gains padding. So are the net's
   two: its AVX2 leaf called on a processor without the instructions, and a load past the
   end of its lanes or weights. So are the two of the make's AVX2 instance: the call on a
   processor without the instructions, and its copy of a slot 32 bytes at a time, which
