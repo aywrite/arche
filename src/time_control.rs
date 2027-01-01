@@ -7,8 +7,13 @@ use arche_core::Color;
 use std::time::Duration;
 
 /// The `Move Overhead` option's default in milliseconds, held back from every
-/// budget. Fifty covers a local interface; a network costs more.
-pub const DEFAULT_MOVE_OVERHEAD_MS: u64 = 50;
+/// budget. In 690,000 moves of matches the harness charged at most 4 ms past
+/// what the engine reported, and with two engines to a core an answer came at
+/// most 16 ms past its time in 3,262. Twenty covers both; a network costs
+/// more. A share no longer than this is planned at `MIN_BUDGET_MS`. At fifty,
+/// with no increment, that was every move on a clock under about 1.2 seconds
+/// at the first move searched and 0.6 from move 60.
+pub const DEFAULT_MOVE_OVERHEAD_MS: u64 = 20;
 
 /// The moves a side is taken to have left when the time control does not
 /// say: `OPENING_MOVES_LEFT` at the first move searched in a game, falling
@@ -38,7 +43,7 @@ const LATE_MOVE: u64 = 60;
 /// games at 10+0.1 still ended with about 3.5 seconds of the 10 left, so the
 /// horizon falls as the game goes on and spends that on the middle and late
 /// game: a re-run of 500 games' clocks with it ends them 1.27 seconds lower,
-/// with 1.10 of the time and no clock under 750 ms.
+/// with 1.10 of the time and no clock under 750 ms, the overhead then 50.
 const PLANNED_FRACTION_OF_MOVES_LEFT: (u64, u64) = (1, 3);
 
 /// Share of the increment we count on. It is credited only after the move,
@@ -54,8 +59,8 @@ const MAX_CLOCK_PERCENT: u64 = 33;
 /// depth under way at the share runs on to the limit: replayed over 100
 /// games at a node budget, the search spent 0.71 of each share stopping
 /// there and 0.91 running on, and at 81% the replayed clocks end where they
-/// did. With the overhead taken after, a share at 10+0.1 is about 0.79 of
-/// what it was.
+/// did. With the overhead taken after, 50 ms when this was placed, a share
+/// at 10+0.1 was about 0.79 of what it had been.
 const SHARE_PERCENT: u64 = 81;
 
 /// The limit a depth begun inside the share may run on to: this many
@@ -203,7 +208,7 @@ mod tests {
             move_time: Some(500),
             ..Default::default()
         };
-        assert_eq!(millis(&control), Some(450));
+        assert_eq!(millis(&control), Some(480));
     }
 
     #[test]
@@ -214,7 +219,7 @@ mod tests {
             move_time: Some(500),
             ..Default::default()
         };
-        assert_eq!(millis(&control), Some(450));
+        assert_eq!(millis(&control), Some(480));
     }
 
     #[test]
@@ -226,13 +231,13 @@ mod tests {
                 ..Default::default()
             }
             .budget(DEFAULT_MOVE_OVERHEAD_MS),
-            Some(Clock::Fixed(Duration::from_millis(450)))
+            Some(Clock::Fixed(Duration::from_millis(480)))
         );
         assert_eq!(
             clock(60_000).budget(DEFAULT_MOVE_OVERHEAD_MS),
             Some(Clock::Share {
-                share: Duration::from_millis(2_380),
-                limit: Duration::from_millis(7_140),
+                share: Duration::from_millis(2_410),
+                limit: Duration::from_millis(7_230),
             })
         );
         assert_eq!(
@@ -241,7 +246,7 @@ mod tests {
                 ..Default::default()
             }
             .budget(DEFAULT_MOVE_OVERHEAD_MS),
-            Some(Clock::share(Duration::from_millis(700)))
+            Some(Clock::share(Duration::from_millis(730)))
         );
     }
 
@@ -285,8 +290,8 @@ mod tests {
 
     #[test]
     fn sudden_death_plans_for_twenty_more_moves_at_the_first_move() {
-        // 81% of 60000 / 20, less 50
-        assert_eq!(millis(&clock(60_000)), Some(2_380));
+        // 81% of 60000 / 20, less 20
+        assert_eq!(millis(&clock(60_000)), Some(2_410));
     }
 
     fn at_move(first: u64, now: u64) -> TimeControl {
@@ -298,20 +303,20 @@ mod tests {
 
     #[test]
     fn the_horizon_falls_from_twenty_to_ten_by_move_sixty() {
-        // the first move searched, at 8moves' exit: 81% of 60000 / 20, less 50
-        assert_eq!(millis(&at_move(9, 9)), Some(2_380));
+        // the first move searched, at 8moves' exit: 81% of 60000 / 20, less 20
+        assert_eq!(millis(&at_move(9, 9)), Some(2_410));
         // 25 of 51 moves on, the horizon is 20 - 250/51: 81% of
-        // 60000 * 51 / 770, less 50
-        assert_eq!(millis(&at_move(9, 34)), Some(3_168));
-        // 81% of 60000 / 10, less 50, and no further
-        assert_eq!(millis(&at_move(9, 60)), Some(4_810));
-        assert_eq!(millis(&at_move(9, 120)), Some(4_810));
+        // 60000 * 51 / 770, less 20
+        assert_eq!(millis(&at_move(9, 34)), Some(3_198));
+        // 81% of 60000 / 10, less 20, and no further
+        assert_eq!(millis(&at_move(9, 60)), Some(4_840));
+        assert_eq!(millis(&at_move(9, 120)), Some(4_840));
     }
 
     #[test]
     fn a_first_move_at_or_past_sixty_falls_to_ten_a_move_later() {
-        assert_eq!(millis(&at_move(70, 70)), Some(2_380));
-        assert_eq!(millis(&at_move(70, 71)), Some(4_810));
+        assert_eq!(millis(&at_move(70, 70)), Some(2_410));
+        assert_eq!(millis(&at_move(70, 71)), Some(4_840));
     }
 
     #[test]
@@ -320,7 +325,7 @@ mod tests {
             moves_to_go: Some(10),
             ..at_move(9, 9)
         };
-        assert_eq!(millis(&control), Some(4_810));
+        assert_eq!(millis(&control), Some(4_840));
     }
 
     #[test]
@@ -329,8 +334,8 @@ mod tests {
             moves_to_go: Some(10),
             ..clock(60_000)
         };
-        // 81% of 60000 / 10, less 50
-        assert_eq!(millis(&control), Some(4_810));
+        // 81% of 60000 / 10, less 20
+        assert_eq!(millis(&control), Some(4_840));
     }
 
     #[test]
@@ -348,8 +353,8 @@ mod tests {
             moves_to_go: Some(1),
             ..clock(60_000)
         };
-        // the cap decides: 81% of 33%, less 50
-        assert_eq!(millis(&control), Some(15_988));
+        // the cap decides: 81% of 33%, less 20
+        assert_eq!(millis(&control), Some(16_018));
     }
 
     #[test]
@@ -358,8 +363,8 @@ mod tests {
             increment: Some(1_000),
             ..clock(60_000)
         };
-        // 81% of 60000 / 20 + 750 of the increment, less 50
-        assert_eq!(millis(&control), Some(2_987));
+        // 81% of 60000 / 20 + 750 of the increment, less 20
+        assert_eq!(millis(&control), Some(3_017));
     }
 
     #[test]
@@ -374,12 +379,12 @@ mod tests {
             assert!(budget < time, "spent {} of {} left", budget, time);
         }
         // near the floor 7913356 measured at 10+0.1: 81% of 1900 / 20 + 75,
-        // less 50
+        // less 20
         let control = TimeControl {
             increment: Some(100),
             ..clock(1_900)
         };
-        assert_eq!(millis(&control), Some(87));
+        assert_eq!(millis(&control), Some(117));
     }
 
     #[test]
@@ -391,13 +396,13 @@ mod tests {
             ..clock(200)
         };
         // 33% of 200 is 66, which is less than 200 / 20 + 75; 81% of it
-        assert_eq!(millis(&nearly_spent), Some(3));
+        assert_eq!(millis(&nearly_spent), Some(33));
         let a_little_more = TimeControl {
             increment: Some(100),
             ..clock(300)
         };
         // 300 / 20 + 75 is 90, which is under the 99 the cap allows
-        assert_eq!(millis(&a_little_more), Some(22));
+        assert_eq!(millis(&a_little_more), Some(52));
     }
 
     fn limit_millis(control: &TimeControl) -> Option<u64> {
@@ -408,19 +413,19 @@ mod tests {
 
     #[test]
     fn a_depth_under_way_may_run_on_to_three_shares() {
-        assert_eq!(limit_millis(&clock(60_000)), Some(3 * 2_380));
+        assert_eq!(limit_millis(&clock(60_000)), Some(3 * 2_410));
     }
 
     #[test]
     fn the_limit_takes_no_more_than_a_quarter_of_the_clock() {
-        // a share of 81% of 60000 / 5, less 50, is 9670; three of them
-        // would pass a quarter of the clock, less 50
+        // a share of 81% of 60000 / 5, less 20, is 9700; three of them
+        // would pass a quarter of the clock, less 20
         let control = TimeControl {
             moves_to_go: Some(5),
             ..clock(60_000)
         };
-        assert_eq!(millis(&control), Some(9_670));
-        assert_eq!(limit_millis(&control), Some(14_950));
+        assert_eq!(millis(&control), Some(9_700));
+        assert_eq!(limit_millis(&control), Some(14_980));
     }
 
     #[test]
@@ -439,12 +444,12 @@ mod tests {
             move_time: Some(500),
             ..clock(60_000)
         };
-        assert_eq!(limit_millis(&move_time), Some(450));
+        assert_eq!(limit_millis(&move_time), Some(480));
         let increment = TimeControl {
             increment: Some(1_000),
             ..Default::default()
         };
-        assert_eq!(limit_millis(&increment), Some(700));
+        assert_eq!(limit_millis(&increment), Some(730));
     }
 
     #[test]
@@ -453,8 +458,8 @@ mod tests {
             increment: Some(1_000),
             ..Default::default()
         };
-        // 750 of the increment - 50
-        assert_eq!(millis(&control), Some(700));
+        // 750 of the increment - 20
+        assert_eq!(millis(&control), Some(730));
     }
 
     #[test]
@@ -476,6 +481,57 @@ mod tests {
             },
         ] {
             assert_eq!(millis(&control), Some(MIN_BUDGET_MS), "{:?}", control);
+        }
+    }
+
+    #[test]
+    fn the_default_overhead_leaves_a_short_clock_a_share() {
+        // each of these was one millisecond at an overhead of fifty
+        let fast = TimeControl {
+            increment: Some(10),
+            ..clock(1_000)
+        };
+        // 81% of 1000 / 20 + 7, less 20
+        assert_eq!(millis(&fast), Some(26));
+        let late = TimeControl {
+            game: GameMoves { first: 9, now: 60 },
+            ..clock(600)
+        };
+        // 81% of 600 / 10, less 20
+        assert_eq!(millis(&late), Some(28));
+        let many_to_go = TimeControl {
+            moves_to_go: Some(40),
+            ..clock(2_000)
+        };
+        // 81% of 2000 / 40, less 20
+        assert_eq!(millis(&many_to_go), Some(20));
+    }
+
+    #[test]
+    fn a_move_and_its_overhead_fit_in_a_clock_two_past_the_overhead() {
+        // the whole limit spent and the whole overhead lost after it, at the
+        // late horizon and with increments and counts that ask for the most
+        for overhead in [5, DEFAULT_MOVE_OVERHEAD_MS, 50, 500] {
+            for left in [2, 3, 5, 10, 50, 100, 1_000, 60_000] {
+                for increment in [0, 10, 100, 10_000] {
+                    for moves_to_go in [None, Some(1), Some(2), Some(40)] {
+                        let control = TimeControl {
+                            increment: Some(increment),
+                            moves_to_go,
+                            game: GameMoves { first: 9, now: 60 },
+                            ..clock(overhead + left)
+                        };
+                        let limit = control.budget(overhead).unwrap().deadline();
+                        assert!(
+                            (limit.as_millis() as u64) < left,
+                            "{:?} may run {:?} with an overhead of {}",
+                            control,
+                            limit,
+                            overhead
+                        );
+                    }
+                }
+            }
         }
     }
 

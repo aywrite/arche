@@ -16,7 +16,7 @@ a smaller container still plays, on a smaller table than the handshake advertise
 The defaults are in `docker/config.yml`; to change one, mount a replacement over
 `/lichess-bot/config.yml`. Engine options go in lichess-bot's `uci_options` map, which is
 commented out there, so the engine keeps its own defaults. Raising `Move Overhead` is worth
-doing (the commented map suggests 100): it starts at 50 milliseconds, and a bot playing across
+doing (the commented map suggests 100): it starts at 20 milliseconds, and a bot playing across
 the network gives the move back later than one on the same machine.
 
 ## Tags

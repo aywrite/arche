@@ -19,7 +19,7 @@ engine:
   # at one, Move Overhead, in milliseconds, and Debug Log File, a path to
   # record the session in. Left commented out so the engine keeps its own
   # defaults; raising Hash means raising the container's memory limit to
-  # match. Move Overhead starts at 50, which suits an interface on the same
+  # match. Move Overhead starts at 20, which suits an interface on the same
   # machine, and this one plays across the network.
   # uci_options:
   #   Hash: 256

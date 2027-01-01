@@ -32,8 +32,8 @@ const HASH_DEFAULT_MB: u64 = (arche_core::DEFAULT_TABLE_BYTES / (1024 * 1024)) a
 
 const _: () = assert!(HASH_DEFAULT_MB >= HASH_MIN_MB && HASH_DEFAULT_MB <= HASH_MAX_MB);
 
-/// The `Move Overhead` option's range, in milliseconds. Zero suits an
-/// interface on the same machine. Five seconds is more than a network needs,
+/// The `Move Overhead` option's range, in milliseconds. Zero holds
+/// nothing back. Five seconds is more than a network needs,
 /// and asking for it at 1+0 leaves the floor a spent clock gets.
 const OVERHEAD_MIN_MS: u64 = 0;
 const OVERHEAD_MAX_MS: u64 = 5_000;
@@ -1128,7 +1128,7 @@ mod tests {
         );
         assert_eq!(
             lines[5],
-            "option name Move Overhead type spin default 50 min 0 max 5000"
+            "option name Move Overhead type spin default 20 min 0 max 5000"
         );
         assert_eq!(
             lines[6],
@@ -1425,7 +1425,7 @@ go depth 3
     fn the_horizon_falls_from_the_first_move_searched_on_a_clock() {
         // 81% of a twentieth at move 9 and of a tenth from move 60, less the
         // overhead
-        assert_eq!(shares_at_moves(&[Some(9), Some(60)]), [2_380, 4_810]);
+        assert_eq!(shares_at_moves(&[Some(9), Some(60)]), [2_410, 4_840]);
         // a move time does not start the game's horizon
         let mut uci = recording();
         uci.engine.move_number = 50;
@@ -1437,12 +1437,12 @@ go depth 3
     fn a_new_game_or_an_earlier_move_starts_the_horizon_again() {
         assert_eq!(
             shares_at_moves(&[Some(9), Some(60), None, Some(60)]),
-            [2_380, 4_810, 2_380]
+            [2_410, 4_840, 2_410]
         );
         assert_eq!(
             shares_at_moves(&[Some(9), Some(5), Some(30)]),
-            // from move 5, 25 of 55 moves on: 81% of 60000 * 55 / 850, less 50
-            [2_380, 2_380, 3_094]
+            // from move 5, 25 of 55 moves on: 81% of 60000 * 55 / 850, less 20
+            [2_410, 2_410, 3_124]
         );
     }
 
@@ -1832,12 +1832,12 @@ go depth 3
         // a move time arrives fixed and less the overhead
         let fixed = |millis| Some(Clock::Fixed(Duration::from_millis(millis)));
         for (line, depth, clock, nodes) in [
-            ("go movetime 500", None, fixed(450), u64::MAX),
+            ("go movetime 500", None, fixed(480), u64::MAX),
             ("go infinite wtime 60000", None, None, u64::MAX),
             ("go nodes 5000", None, None, 5000),
             ("go depth 3", Some(3), None, u64::MAX),
             ("go", None, None, u64::MAX),
-            ("go movetime 500 nodes 5000", None, fixed(450), 5000),
+            ("go movetime 500 nodes 5000", None, fixed(480), 5000),
             // the root deepens by one more in check, so the largest depth a
             // byte holds used to overflow it; the rail leaves room
             ("go depth 255", Some(arche_core::MAX_PLY), None, u64::MAX),
@@ -1882,16 +1882,16 @@ go depth 3
         assert_eq!(
             asked_of_engine_as(line, Color::White).limits.clock(),
             Some(Clock::Share {
-                share: Duration::from_millis(2380),
-                limit: Duration::from_millis(7140),
+                share: Duration::from_millis(2410),
+                limit: Duration::from_millis(7230),
             }),
             "white was not given its own clock"
         );
         assert_eq!(
             asked_of_engine_as(line, Color::Black).limits.clock(),
             Some(Clock::Share {
-                share: Duration::from_millis(112),
-                limit: Duration::from_millis(336),
+                share: Duration::from_millis(142),
+                limit: Duration::from_millis(426),
             }),
             "black was not given its own clock"
         );
