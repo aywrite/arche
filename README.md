@@ -1,6 +1,10 @@
 # Arche
 Andrew's Rust Chess Engine
 
+[![Rust](https://github.com/aywrite/arche/actions/workflows/rust.yml/badge.svg?branch=master)](https://github.com/aywrite/arche/actions/workflows/rust.yml)
+[![Release](https://img.shields.io/github/v/release/aywrite/arche)](https://github.com/aywrite/arche/releases/latest)
+[![License](https://img.shields.io/github/license/aywrite/arche)](LICENSE)
+
 ## About
 
 Arche is a UCI chess engine in Rust with a small NNUE (about 200 KB) trained on its own games.
